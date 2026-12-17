@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Network for LRCLIB and Better Lyrics fetching -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Screen border visualizer overlay when app is closed/minimized (Milestone 3) -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+
+    <!-- Visualizer session fallback when MediaProjection is unavailable (Milestone 3) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <application
+        android:allowBackup="true"
+        android:label="LyricPulse"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <!-- Milestone 3 will register MainActivity, MediaSession Listener,
+             AudioPlaybackCapture Service, BorderOverlayService, and LyricDreamService. -->
+    </application>
+
+</manifest>

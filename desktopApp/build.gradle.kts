@@ -1,0 +1,40 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    kotlin("jvm")
+    alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.compose.compiler)
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+sourceSets {
+    main {
+        kotlin.srcDirs(
+            "src/main/kotlin",
+            "../windows/src/main/kotlin",
+            "../linux/src/main/kotlin"
+        )
+    }
+}
+
+dependencies {
+    implementation(projects.shared)
+    implementation(compose.desktop.currentOs)
+    implementation(libs.kotlinx.coroutines.swing)
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.lyricpulse.desktop.MainKt"
+
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.AppImage, TargetFormat.Deb)
+            packageName = "LyricPulse"
+            packageVersion = "0.1.0"
+        }
+    }
+}

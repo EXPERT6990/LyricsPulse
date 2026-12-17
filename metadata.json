@@ -1,0 +1,6 @@
+{
+  "name": "LyricPulse",
+  "description": "Cross-platform native Kotlin Multiplatform lyric and NCS-style audio visualizer for Android, Windows, and Linux.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
