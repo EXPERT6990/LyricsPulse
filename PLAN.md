@@ -45,16 +45,16 @@ We build **incrementally milestone by milestone**, pausing between steps to revi
 
 ## Incremental Milestones
 
-- [x] **Milestone 1 — KMP Foundation, Core Parsers, API Clients & Sync Clock** *(Current Step)*
+- [x] **Milestone 1 — KMP Foundation, Core Parsers, API Clients & Sync Clock**
   - Workspace Gradle KMP setup (`shared`, `androidApp`, `desktopApp`, plus `./windows` & `./linux` platform directories).
   - Domain models (`PlaybackState`, `SpectrumFrame`, `VisualizerConfig` with 45/60/90/120 FPS, `LyricStyle`, `BackgroundConfig`).
   - Multi-format TTML (Better Lyrics) + Enhanced LRC + Standard LRC + Plain text parsers.
   - LRCLIB & Better Lyrics repository client + `SyncClockEngine` + `commonTest` unit tests.
-- [ ] **Milestone 2 — Shared Compose UI, Liquid Crystal Lyrics & NCS Visualizer**
-  - Borderless stage, tap-to-reveal auto-hiding settings overlay, display mode toggle (Visualizer / Lyrics / Both).
-  - Skia/Compose Canvas NCS radial & bar visualizers with resolution, strength, smoothing, and theme controls.
-  - SimpMusic-styled Liquid Crystal lyric renderer, Dynamic Raising / Classic / Popping-Up styles, and artwork/custom GIF-image background layer.
-- [ ] **Milestone 3 — Android Native Integration & Device Testing**
+- [x] **Milestone 2 — Shared Compose UI, Liquid Crystal Lyrics & NCS Visualizer**
+  - Borderless stage, tap-to-reveal auto-hiding settings overlay, display mode toggle (Visualizer / Lyrics / Both), and 45/60/90/120 FPS selection.
+  - Skia/AGSL Liquid Crystal shader + Compose Canvas NCS radial, spectrum bars, dual wave, and border pulse visualizers with resolution, strength, bass, smoothing, and 5 theme controls.
+  - SimpMusic-styled Liquid Crystal lyric renderer, Dynamic Raising / Classic / Popping-Up styles, and artwork/custom GIF-image/OLED-black background layer.
+- [ ] **Milestone 3 — Android Native Integration & Device Testing** *(Next Step)*
   - `NotificationListenerService` + `MediaSessionManager` playback tracker.
   - `AudioPlaybackCapture` (`MediaProjection`) + `Visualizer` FFT pipeline.
   - Keep-Screen-On, Screen Border Overlay Service (`SYSTEM_ALERT_WINDOW`), and Custom OLED AOD (`ACTION_SCREEN_OFF` + `DreamService`).
