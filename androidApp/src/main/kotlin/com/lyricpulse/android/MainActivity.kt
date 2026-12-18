@@ -88,7 +88,8 @@ class MainActivity : ComponentActivity() {
             glowIntensity: Float,
             resolutionBands: Int,
             targetFps: Int,
-            adaptiveMode: Boolean
+            adaptiveMode: Boolean,
+            edgeConfig: com.lyricpulse.shared.model.EdgeVisualizerConfig
         ) {
             BorderOverlayService.updateConfig(
                 themeId = themeId,
@@ -98,7 +99,8 @@ class MainActivity : ComponentActivity() {
                 glowIntensity = glowIntensity,
                 resolutionBands = resolutionBands,
                 targetFps = targetFps,
-                adaptiveMode = adaptiveMode
+                adaptiveMode = adaptiveMode,
+                edgeConfig = edgeConfig
             )
         }
     }

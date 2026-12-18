@@ -1,5 +1,6 @@
 package com.lyricpulse.shared.platform
 
+import com.lyricpulse.shared.model.EdgeVisualizerConfig
 import kotlinx.coroutines.flow.StateFlow
 
 enum class AudioCaptureMode {
@@ -86,7 +87,8 @@ interface PlatformDisplayController {
         glowIntensity: Float,
         resolutionBands: Int,
         targetFps: Int,
-        adaptiveMode: Boolean
+        adaptiveMode: Boolean,
+        edgeConfig: EdgeVisualizerConfig = EdgeVisualizerConfig()
     ) {}
 }
 

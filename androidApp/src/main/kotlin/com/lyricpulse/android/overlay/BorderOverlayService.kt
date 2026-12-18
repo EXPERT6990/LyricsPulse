@@ -27,6 +27,9 @@ import androidx.core.app.NotificationCompat
 import com.lyricpulse.android.audio.AndroidAudioHub
 import com.lyricpulse.android.data.AndroidPersistence
 import com.lyricpulse.android.media.AndroidNowPlayingHub
+import com.lyricpulse.shared.model.EdgeColorMode
+import com.lyricpulse.shared.model.EdgeVisualizerConfig
+import com.lyricpulse.shared.model.EdgeVisualizerStyle
 import com.lyricpulse.shared.model.VisualizerConfig
 import com.lyricpulse.shared.model.VisualizerReactivityMode
 import com.lyricpulse.shared.model.VisualizerStyle
@@ -45,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
@@ -124,7 +128,7 @@ class BorderOverlayService : Service() {
     }
 
     internal fun applyActiveTheme() {
-        overlayView?.updateTheme(activeConfig.themeId)
+        overlayView?.updateThemeAndEdgeConfig(activeConfig.themeId, activeConfig.edgeConfig)
     }
 
     private fun loadConfigFromDisk() {
@@ -177,7 +181,6 @@ class BorderOverlayService : Service() {
             flags,
             PixelFormat.TRANSLUCENT
         ).apply {
-            // Keep under Android 12+ max obscuring opacity so touches pass through to other apps
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 alpha = 0.78f
             }
@@ -194,7 +197,7 @@ class BorderOverlayService : Service() {
         windowManager = wm
 
         val view = FluidBorderVisualizerView(this).apply {
-            updateTheme(activeConfig.themeId)
+            updateThemeAndEdgeConfig(activeConfig.themeId, activeConfig.edgeConfig)
             visibility = if (hostAppInForeground) View.GONE else View.VISIBLE
         }
 
@@ -233,19 +236,19 @@ class BorderOverlayService : Service() {
 
                     val effectiveFrame = if (rawFrame.captureMode == AudioCaptureMode.CADENCE_FALLBACK) {
                         val bandCount = cfg.resolutionBands.coerceIn(16, 64)
-                        val amp = if (playing) 0.72f else 0.22f
+                        val amp = if (playing) 0.78f else 0.20f
                         val synthBands = FloatArray(bandCount) { idx ->
                             val norm = idx.toFloat() / bandCount
                             val w1 = abs(sin((phaseSec * 3.8f) + norm * PI.toFloat() * 3f))
                             val w2 = abs(sin((phaseSec * 7.1f) - norm * PI.toFloat() * 5f))
-                            ((0.55f * w1 + 0.45f * w2) * amp + if (playing) 0.16f else 0.06f).coerceIn(0f, 1f)
+                            ((0.55f * w1 + 0.45f * w2) * amp + if (playing) 0.18f else 0.06f).coerceIn(0f, 1f)
                         }
-                        val pulse = if (playing) (0.38f + 0.44f * abs(sin(phaseSec * 2.6f))) else 0.14f
+                        val pulse = if (playing) (0.40f + 0.48f * abs(sin(phaseSec * 2.6f))) else 0.14f
                         SpectrumFrame(
                             bands = synthBands,
                             bassEnergy = pulse,
-                            midEnergy = pulse * 0.7f,
-                            trebleEnergy = pulse * 0.5f,
+                            midEnergy = pulse * 0.75f,
+                            trebleEnergy = pulse * 0.55f,
                             beatPulse = pulse,
                             captureMode = AudioCaptureMode.CADENCE_FALLBACK
                         )
@@ -260,8 +263,11 @@ class BorderOverlayService : Service() {
                         beatPulse = processed.beatPulse,
                         bassEnergy = processed.bassEnergy,
                         midEnergy = processed.midEnergy,
-                        glowScale = cfg.glowIntensity.coerceIn(0.35f, 1.6f),
-                        isAdaptive = cfg.reactivityMode == VisualizerReactivityMode.ADAPTIVE_INTENSITY,
+                        trebleEnergy = processed.trebleEnergy,
+                        strength = cfg.strength,
+                        glowScale = cfg.glowIntensity.coerceIn(0.35f, 1.8f),
+                        isAdaptive = cfg.reactivityMode != VisualizerReactivityMode.FREQUENCY,
+                        edgeCfg = cfg.edgeConfig,
                         timeSec = phaseSec
                     )
                 }
@@ -284,14 +290,13 @@ class BorderOverlayService : Service() {
     }
 
     /**
-     * Pure hardware-accelerated 4-edge filled fluid border visualizer.
-     * Avoids LAYER_TYPE_SOFTWARE, BlurMaskFilter, and EvenOdd path inversion so it renders
-     * reliably at 60-120 FPS on all Android 12-15 OEM skins.
+     * Pure hardware-accelerated 4-edge filled border visualizer with RGB/Rainbow palettes,
+     * Fluid/Pixel/Plasma modes, and center-ward pixel distortion streaks.
      */
     private class FluidBorderVisualizerView(context: Context) : View(context) {
-        private val edgeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-        }
+        private val edgeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val pixelBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        private val pixelShardPaint = Paint().apply { style = Paint.Style.FILL }
         private val bloomGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeJoin = Paint.Join.ROUND
@@ -320,28 +325,25 @@ class BorderOverlayService : Service() {
         private var paletteInts: IntArray = defaultRainbowInts()
         private var bloomPrimaryColor: Int = Color.rgb(56, 189, 248)
         private var bloomMidColor: Int = Color.rgb(37, 99, 235)
-        private var currentThemeId: String = ""
+        private var currentThemeId: String = "ncs_electric_cyan"
+        private var edgeConfig: EdgeVisualizerConfig = EdgeVisualizerConfig()
         private var lastBloomDepth: Float = -1f
 
         private var bands: FloatArray = FloatArray(32)
-        private var overallIntensity: Float = 0.2f
-        private var beatPulse: Float = 0.2f
-        private var bassEnergy: Float = 0.2f
-        private var midEnergy: Float = 0.2f
-        private var glowScale: Float = 0.9f
+        private var overallIntensity: Float = 0.25f
+        private var beatPulse: Float = 0.25f
+        private var bassEnergy: Float = 0.25f
+        private var midEnergy: Float = 0.22f
+        private var trebleEnergy: Float = 0.18f
+        private var strength: Float = 1.25f
+        private var glowScale: Float = 0.95f
         private var isAdaptive: Boolean = true
         private var timeSec: Float = 0f
 
-        fun updateTheme(themeId: String) {
-            if (themeId == currentThemeId && width > 0) return
+        fun updateThemeAndEdgeConfig(themeId: String, cfg: EdgeVisualizerConfig) {
             currentThemeId = themeId
-            val theme = VisualizerThemes.byId(themeId)
-            val argbList = theme.accentGradientColors.map { it.toArgb() }
-            paletteInts = if (argbList.size >= 2) argbList.toIntArray() else defaultRainbowInts()
-            bloomPrimaryColor = paletteInts.first()
-            bloomMidColor = paletteInts[paletteInts.size / 2]
-            lastBloomDepth = -1f
-            rebuildSweepGradient(width.toFloat(), height.toFloat())
+            edgeConfig = cfg
+            refreshPaletteAndShaders(width.toFloat(), height.toFloat(), forceBloom = true)
             invalidate()
         }
 
@@ -351,8 +353,11 @@ class BorderOverlayService : Service() {
             beatPulse: Float,
             bassEnergy: Float,
             midEnergy: Float,
+            trebleEnergy: Float,
+            strength: Float,
             glowScale: Float,
             isAdaptive: Boolean,
+            edgeCfg: EdgeVisualizerConfig,
             timeSec: Float
         ) {
             this.bands = bands
@@ -360,23 +365,42 @@ class BorderOverlayService : Service() {
             this.beatPulse = beatPulse
             this.bassEnergy = bassEnergy
             this.midEnergy = midEnergy
+            this.trebleEnergy = trebleEnergy
+            this.strength = strength
             this.glowScale = glowScale
             this.isAdaptive = isAdaptive
+            this.edgeConfig = edgeCfg
             this.timeSec = timeSec
+            if (edgeCfg.colorMode == EdgeColorMode.RGB_CYCLE || edgeCfg.colorMode == EdgeColorMode.RAINBOW_FLOW) {
+                refreshPaletteAndShaders(width.toFloat(), height.toFloat(), forceBloom = false)
+            }
             invalidate()
         }
 
-        private fun rebuildSweepGradient(w: Float, h: Float) {
-            if (w <= 0f || h <= 0f) return
-            val sweep = SweepGradient(w / 2f, h / 2f, paletteInts, null)
-            edgeFillPaint.shader = sweep
-            bloomGlowPaint.shader = sweep
+        private fun refreshPaletteAndShaders(w: Float, h: Float, forceBloom: Boolean) {
+            val theme = VisualizerThemes.byId(currentThemeId)
+            val resolved = VisualizerThemes.resolveEdgePalette(
+                theme = theme,
+                colorMode = edgeConfig.colorMode,
+                customColorArgb = edgeConfig.customColorArgb,
+                timeSec = timeSec,
+                colorSpeed = edgeConfig.colorSpeed
+            ).map { it.toArgb() }
+            paletteInts = if (resolved.size >= 2) resolved.toIntArray() else defaultRainbowInts()
+            bloomPrimaryColor = paletteInts.first()
+            bloomMidColor = paletteInts[paletteInts.size / 2]
+            if (forceBloom) lastBloomDepth = -1f
+            if (w > 0f && h > 0f) {
+                val sweep = SweepGradient(w / 2f, h / 2f, paletteInts, null)
+                edgeFillPaint.shader = sweep
+                bloomGlowPaint.shader = sweep
+            }
         }
 
         private fun rebuildBloomShaders(w: Float, h: Float, depth: Float) {
             if (w <= 0f || h <= 0f || depth <= 1f) return
-            val c1 = withAlpha(bloomPrimaryColor, 145)
-            val c2 = withAlpha(bloomMidColor, 55)
+            val c1 = withAlpha(bloomPrimaryColor, 155)
+            val c2 = withAlpha(bloomMidColor, 60)
             val c0 = Color.TRANSPARENT
             topBloomPaint.shader = LinearGradient(0f, 0f, 0f, depth, intArrayOf(c1, c2, c0), null, Shader.TileMode.CLAMP)
             bottomBloomPaint.shader = LinearGradient(0f, h - depth, 0f, h, intArrayOf(c0, c2, c1), null, Shader.TileMode.CLAMP)
@@ -385,29 +409,47 @@ class BorderOverlayService : Service() {
             lastBloomDepth = depth
         }
 
-        private fun edgeOffsetAt(t: Float, phaseShift: Float, useCos: Boolean, baseThickness: Float, waveReach: Float): Float {
+        private fun edgeOffsetAt(t: Float, phaseShift: Float, useCos: Boolean, baseThickness: Float, waveReach: Float, minDim: Float): Float {
             val count = bands.size.coerceAtLeast(1)
-            val mag = bands[(t * (count - 1)).toInt().coerceIn(0, count - 1)]
+            val quantT = if (edgeConfig.style == EdgeVisualizerStyle.PIXEL_DISTORTION) {
+                val cols = (36 - (edgeConfig.pixelSize * 20f).toInt()).coerceIn(14, 36)
+                ((t * cols).toInt().toFloat() / cols).coerceIn(0f, 1f)
+            } else {
+                t
+            }
+            val mag = bands[(quantT * (count - 1)).toInt().coerceIn(0, count - 1)]
             val bandFactor = if (isAdaptive) {
-                (0.42f + 0.58f * overallIntensity + mag * 0.38f)
+                (0.36f + 0.64f * overallIntensity + mag * 0.58f)
             } else {
-                (0.22f + mag * 0.95f)
+                (0.18f + mag * 1.20f)
             }
-            val osc = if (useCos) {
-                0.5f + 0.5f * cos(t * 9.5f + timeSec * 2.5f + phaseShift)
-            } else {
-                0.5f + 0.5f * sin(t * 9.5f + timeSec * 2.9f + phaseShift)
+            val waveShape = when (edgeConfig.style) {
+                EdgeVisualizerStyle.FLUID_CURTAIN -> {
+                    val osc = if (useCos) {
+                        0.5f + 0.5f * cos(quantT * 9.5f + timeSec * 2.8f + phaseShift)
+                    } else {
+                        0.5f + 0.5f * sin(quantT * 9.5f + timeSec * 3.1f + phaseShift)
+                    }
+                    val secondary = 0.5f + 0.5f * sin(quantT * 17f - timeSec * 2.0f + phaseShift * 1.7f)
+                    osc * 0.65f + secondary * 0.35f
+                }
+                EdgeVisualizerStyle.PIXEL_DISTORTION -> {
+                    val pulseOsc = 0.55f + 0.45f * sin(quantT * 14f + timeSec * 4.2f + phaseShift)
+                    (0.45f + mag * 0.75f) * pulseOsc
+                }
+                EdgeVisualizerStyle.PLASMA_SPIKES -> {
+                    val spike = abs(sin(quantT * 22f + timeSec * 5.2f + phaseShift)).pow(1.4f)
+                    val surge = 0.5f + 0.5f * cos(quantT * 11f - timeSec * 3.4f + phaseShift)
+                    spike * 0.70f + surge * 0.30f
+                }
             }
-            val secondary = 0.5f + 0.5f * sin(t * 17f - timeSec * 1.8f + phaseShift * 1.7f)
-            val wave = osc * 0.68f + secondary * 0.32f
-            val taper = sin(t * PI.toFloat()).pow(0.35f)
-            return baseThickness + taper * wave * bandFactor * waveReach
+            val taper = sin(t * PI.toFloat()).pow(0.28f)
+            return (baseThickness + taper * waveShape * bandFactor * waveReach).coerceAtMost(minDim * 0.32f)
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
-            lastBloomDepth = -1f
-            rebuildSweepGradient(w.toFloat(), h.toFloat())
+            refreshPaletteAndShaders(w.toFloat(), h.toFloat(), forceBloom = true)
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -417,32 +459,38 @@ class BorderOverlayService : Service() {
             if (w <= 0f || h <= 0f) return
 
             val d = resources.displayMetrics.density
-            val intensityDrive = if (isAdaptive) {
-                (overallIntensity * 0.65f + beatPulse * 0.55f).coerceIn(0f, 1.25f)
+            val thicknessScale = edgeConfig.borderThickness.coerceIn(0.45f, 2.5f)
+            val reactivityGain = edgeConfig.reactivityGain.coerceIn(0.45f, 3.0f)
+            val centerDistortion = edgeConfig.centerDistortionStrength.coerceIn(0f, 2.0f)
+            val pixelGranularity = edgeConfig.pixelSize.coerceIn(0f, 1.0f)
+
+            val rawDrive = if (isAdaptive) {
+                (beatPulse.pow(0.70f) * 0.62f + overallIntensity * 0.48f + bassEnergy * 0.28f)
             } else {
-                (bassEnergy * 0.45f + midEnergy * 0.35f).coerceIn(0f, 1.1f)
+                (bassEnergy * 0.52f + midEnergy * 0.42f + trebleEnergy * 0.25f)
             }
+            val intensityDrive = (rawDrive * reactivityGain * strength.coerceIn(0.4f, 2.2f)).coerceIn(0.02f, 2.2f)
 
             val minDim = min(w, h)
-            val baseThickness = (6.5f * d) + (intensityDrive * 9f * d)
-            val waveReach = minDim * (0.028f + intensityDrive * 0.056f) * glowScale
-            val bloomDepth = (baseThickness + waveReach * 1.15f + 18f * d * glowScale)
-                .coerceAtMost(minDim * 0.24f)
+            val baseThickness = ((5.5f * d) + (intensityDrive * 10f * d)) * thicknessScale
+            val waveReach = minDim * (0.026f + intensityDrive * 0.058f) * thicknessScale * glowScale.coerceAtMost(1.35f)
+            val bloomDepth = (baseThickness + waveReach * 1.25f + 20f * d * glowScale)
+                .coerceAtMost(minDim * 0.30f)
 
-            if (abs(bloomDepth - lastBloomDepth) > 4f) {
+            if (abs(bloomDepth - lastBloomDepth) > 4f || edgeConfig.colorMode != EdgeColorMode.THEME) {
                 rebuildBloomShaders(w, h, bloomDepth)
             }
 
             for (i in 0..steps) {
                 val t = i.toFloat() / steps
-                topWave[i] = edgeOffsetAt(t, 0f, false, baseThickness, waveReach)
-                rightWave[i] = edgeOffsetAt(t, 1.4f, true, baseThickness, waveReach)
-                bottomWave[i] = edgeOffsetAt(t, 2.8f, false, baseThickness, waveReach)
-                leftWave[i] = edgeOffsetAt(t, 4.1f, true, baseThickness, waveReach)
+                topWave[i] = edgeOffsetAt(t, 0f, false, baseThickness, waveReach, minDim)
+                rightWave[i] = edgeOffsetAt(t, 1.4f, true, baseThickness, waveReach, minDim)
+                bottomWave[i] = edgeOffsetAt(t, 2.8f, false, baseThickness, waveReach, minDim)
+                leftWave[i] = edgeOffsetAt(t, 4.1f, true, baseThickness, waveReach, minDim)
             }
 
             // 1. Inward-fading linear gradient bloom on all 4 edges
-            val bloomAlpha = (115 + intensityDrive * 90).toInt().coerceIn(95, 220)
+            val bloomAlpha = (105 + intensityDrive * 85).toInt().coerceIn(85, 225)
             topBloomPaint.alpha = bloomAlpha
             bottomBloomPaint.alpha = bloomAlpha
             leftBloomPaint.alpha = bloomAlpha
@@ -452,36 +500,51 @@ class BorderOverlayService : Service() {
             canvas.drawRect(0f, 0f, bloomDepth, h, leftBloomPaint)
             canvas.drawRect(w - bloomDepth, 0f, w, h, rightBloomPaint)
 
-            // 2. Four explicit filled edge polygons anchored flush to y=0, x=w, y=h, x=0
-            topPoly.rewind()
-            topPoly.moveTo(0f, 0f)
-            topPoly.lineTo(w, 0f)
-            for (i in steps downTo 0) topPoly.lineTo((i.toFloat() / steps) * w, topWave[i])
-            topPoly.close()
+            // 2. Four explicit filled borders flush to screen edges
+            val fillAlpha = (182 + intensityDrive * 52).toInt().coerceIn(160, 240)
+            if (edgeConfig.style == EdgeVisualizerStyle.PIXEL_DISTORTION) {
+                val segW = w / steps
+                val segH = h / steps
+                val gap = (1.5f + pixelGranularity * 2.5f) * d
+                for (i in 0 until steps) {
+                    val c = paletteInts[(i * paletteInts.size / steps).coerceIn(0, paletteInts.lastIndex)]
+                    pixelBarPaint.color = withAlpha(c, fillAlpha)
+                    canvas.drawRect(i * segW + gap * 0.5f, 0f, (i + 1) * segW - gap * 0.5f, topWave[i], pixelBarPaint)
+                    canvas.drawRect(i * segW + gap * 0.5f, h - bottomWave[i], (i + 1) * segW - gap * 0.5f, h, pixelBarPaint)
+                    canvas.drawRect(0f, i * segH + gap * 0.5f, leftWave[i], (i + 1) * segH - gap * 0.5f, pixelBarPaint)
+                    canvas.drawRect(w - rightWave[i], i * segH + gap * 0.5f, w, (i + 1) * segH - gap * 0.5f, pixelBarPaint)
+                }
+            } else {
+                topPoly.rewind()
+                topPoly.moveTo(0f, 0f)
+                topPoly.lineTo(w, 0f)
+                for (i in steps downTo 0) topPoly.lineTo((i.toFloat() / steps) * w, topWave[i])
+                topPoly.close()
 
-            rightPoly.rewind()
-            rightPoly.moveTo(w, 0f)
-            rightPoly.lineTo(w, h)
-            for (i in steps downTo 0) rightPoly.lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
-            rightPoly.close()
+                rightPoly.rewind()
+                rightPoly.moveTo(w, 0f)
+                rightPoly.lineTo(w, h)
+                for (i in steps downTo 0) rightPoly.lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
+                rightPoly.close()
 
-            bottomPoly.rewind()
-            bottomPoly.moveTo(w, h)
-            bottomPoly.lineTo(0f, h)
-            for (i in 0..steps) bottomPoly.lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
-            bottomPoly.close()
+                bottomPoly.rewind()
+                bottomPoly.moveTo(w, h)
+                bottomPoly.lineTo(0f, h)
+                for (i in 0..steps) bottomPoly.lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
+                bottomPoly.close()
 
-            leftPoly.rewind()
-            leftPoly.moveTo(0f, h)
-            leftPoly.lineTo(0f, 0f)
-            for (i in 0..steps) leftPoly.lineTo(leftWave[i], (i.toFloat() / steps) * h)
-            leftPoly.close()
+                leftPoly.rewind()
+                leftPoly.moveTo(0f, h)
+                leftPoly.lineTo(0f, 0f)
+                for (i in 0..steps) leftPoly.lineTo(leftWave[i], (i.toFloat() / steps) * h)
+                leftPoly.close()
 
-            edgeFillPaint.alpha = (185 + intensityDrive * 55).toInt().coerceIn(165, 240)
-            canvas.drawPath(topPoly, edgeFillPaint)
-            canvas.drawPath(rightPoly, edgeFillPaint)
-            canvas.drawPath(bottomPoly, edgeFillPaint)
-            canvas.drawPath(leftPoly, edgeFillPaint)
+                edgeFillPaint.alpha = fillAlpha
+                canvas.drawPath(topPoly, edgeFillPaint)
+                canvas.drawPath(rightPoly, edgeFillPaint)
+                canvas.drawPath(bottomPoly, edgeFillPaint)
+                canvas.drawPath(leftPoly, edgeFillPaint)
+            }
 
             // 3. Inner wave crest glow + white rim highlight
             crestPath.rewind()
@@ -496,16 +559,70 @@ class BorderOverlayService : Service() {
             crestPath.close()
 
             bloomGlowPaint.strokeWidth = 9f * d * glowScale
-            bloomGlowPaint.alpha = (105 + intensityDrive * 75).toInt().coerceIn(85, 190)
+            bloomGlowPaint.alpha = (100 + intensityDrive * 75).toInt().coerceIn(85, 200)
             canvas.drawPath(crestPath, bloomGlowPaint)
 
-            coreCrestPaint.color = Color.argb((135 + intensityDrive * 75).toInt().coerceIn(115, 220), 255, 255, 255)
+            coreCrestPaint.color = Color.argb((130 + intensityDrive * 75).toInt().coerceIn(115, 225), 255, 255, 255)
             coreCrestPaint.strokeWidth = 2.0f * d
             canvas.drawPath(crestPath, coreCrestPaint)
+
+            // 4. Pixel distortion jets & chromatic aberration shards pulled toward screen center
+            if (centerDistortion > 0.02f && bands.isNotEmpty()) {
+                val cx = w / 2f
+                val cy = h / 2f
+                val blockBaseSize = (3.0f + pixelGranularity * 6.5f) * d
+                val maxPullDist = minDim * (0.045f + intensityDrive * 0.095f) * centerDistortion
+                val rgbShift = (2.5f + centerDistortion * 4.5f) * d
+                val bandCount = bands.size
+
+                fun drawInwardPixelDistortion(ex: Float, ey: Float, bandIdx: Int, seed: Float) {
+                    val mag = bands[bandIdx]
+                    val localEnergy = (mag * 0.68f + intensityDrive * 0.42f).coerceIn(0f, 1.8f)
+                    if (localEnergy < 0.14f) return
+
+                    val dx = cx - ex
+                    val dy = cy - ey
+                    val dist = hypot(dx, dy).coerceAtLeast(1f)
+                    val ux = dx / dist
+                    val uy = dy / dist
+                    val streakLen = (maxPullDist * localEnergy).coerceAtMost(dist * 0.42f)
+                    val baseColor = paletteInts[(bandIdx * paletteInts.size / bandCount).coerceIn(0, paletteInts.lastIndex)]
+
+                    for (s in 1..3) {
+                        val frac = s / 3f
+                        val jitter = 0.65f + 0.35f * sin(timeSec * 6.5f + seed + s * 1.9f)
+                        val travel = streakLen * frac * jitter
+                        val px = ex + ux * travel
+                        val py = ey + uy * travel
+                        val sz = (blockBaseSize * (1.15f - frac * 0.48f)).coerceAtLeast(2f)
+                        val half = sz * 0.5f
+                        val alphaInt = (((1f - frac * 0.58f) * (0.28f + localEnergy * 0.38f)).coerceIn(0.08f, 0.78f) * 255).toInt()
+
+                        if (s <= 2 && centerDistortion > 0.35f) {
+                            pixelShardPaint.color = Color.argb((alphaInt * 0.55f).toInt(), 255, 42, 109)
+                            canvas.drawRect(px - rgbShift * ux - half, py - rgbShift * uy - half, px - rgbShift * ux + half, py - rgbShift * uy + half, pixelShardPaint)
+                            pixelShardPaint.color = Color.argb((alphaInt * 0.55f).toInt(), 0, 240, 255)
+                            canvas.drawRect(px + rgbShift * ux - half, py + rgbShift * uy - half, px + rgbShift * ux + half, py + rgbShift * uy + half, pixelShardPaint)
+                        }
+
+                        pixelShardPaint.color = withAlpha(baseColor, alphaInt)
+                        canvas.drawRect(px - half, py - half, px + half, py + half, pixelShardPaint)
+                    }
+                }
+
+                for (i in 0..steps step 2) {
+                    val t = i.toFloat() / steps
+                    val bIdx = (t * (bandCount - 1)).toInt().coerceIn(0, bandCount - 1)
+                    drawInwardPixelDistortion(t * w, topWave[i], bIdx, i * 0.7f)
+                    drawInwardPixelDistortion(w - rightWave[i], t * h, (bandCount - 1 - bIdx), i * 1.1f + 2f)
+                    drawInwardPixelDistortion(t * w, h - bottomWave[i], bIdx, i * 1.5f + 4f)
+                    drawInwardPixelDistortion(leftWave[i], t * h, (bandCount - 1 - bIdx), i * 1.9f + 6f)
+                }
+            }
         }
 
         private fun withAlpha(color: Int, alpha: Int): Int =
-            Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+            Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
 
         private fun defaultRainbowInts(): IntArray = intArrayOf(
             Color.rgb(66, 133, 244),
@@ -557,7 +674,8 @@ class BorderOverlayService : Service() {
             glowIntensity: Float,
             resolutionBands: Int,
             targetFps: Int,
-            adaptiveMode: Boolean
+            adaptiveMode: Boolean,
+            edgeConfig: EdgeVisualizerConfig = EdgeVisualizerConfig()
         ) {
             activeConfig = activeConfig.copy(
                 style = VisualizerStyle.BORDER_PULSE,
@@ -571,7 +689,8 @@ class BorderOverlayService : Service() {
                     VisualizerReactivityMode.ADAPTIVE_INTENSITY
                 } else {
                     VisualizerReactivityMode.FREQUENCY
-                }
+                },
+                edgeConfig = edgeConfig
             )
             targetFrameDelayMs = (1000L / targetFps.coerceIn(30, 120)).coerceIn(8L, 33L)
             mainHandler.post {

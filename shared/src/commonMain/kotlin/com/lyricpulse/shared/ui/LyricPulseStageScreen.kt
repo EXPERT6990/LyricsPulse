@@ -135,7 +135,8 @@ fun LyricPulseStageScreen(
             glowIntensity = vc.glowIntensity,
             resolutionBands = vc.resolutionBands,
             targetFps = preferences.targetFps.fps,
-            adaptiveMode = vc.reactivityMode == com.lyricpulse.shared.model.VisualizerReactivityMode.ADAPTIVE_INTENSITY
+            adaptiveMode = vc.reactivityMode == com.lyricpulse.shared.model.VisualizerReactivityMode.ADAPTIVE_INTENSITY,
+            edgeConfig = vc.edgeConfig
         )
         val nextState = PersistedStageState(
             preferences = preferences,

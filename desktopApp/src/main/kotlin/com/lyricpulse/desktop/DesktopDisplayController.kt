@@ -120,7 +120,8 @@ class DesktopDisplayController(
         glowIntensity: Float,
         resolutionBands: Int,
         targetFps: Int,
-        adaptiveMode: Boolean
+        adaptiveMode: Boolean,
+        edgeConfig: com.lyricpulse.shared.model.EdgeVisualizerConfig
     ) {
         borderOverlay.updatePreferences(
             themeId = themeId,
@@ -130,7 +131,8 @@ class DesktopDisplayController(
             glowIntensity = glowIntensity,
             resolutionBands = resolutionBands,
             fps = targetFps,
-            adaptiveMode = adaptiveMode
+            adaptiveMode = adaptiveMode,
+            edgeConfig = edgeConfig
         )
     }
 

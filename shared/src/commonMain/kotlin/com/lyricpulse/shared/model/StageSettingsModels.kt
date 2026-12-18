@@ -25,7 +25,8 @@ enum class LyricVisualStyle {
     LIQUID_CRYSTAL,
     DYNAMIC_RAISING,
     CLASSIC_HIGHLIGHT,
-    POPPING_UP
+    POPPING_UP,
+    GRAVITY_TOSS
 }
 
 @Serializable
@@ -50,6 +51,21 @@ enum class NcsVisualStyle {
 }
 
 @Serializable
+enum class EdgeVisualizerStyle {
+    FLUID_CURTAIN,
+    PIXEL_DISTORTION,
+    PLASMA_SPIKES
+}
+
+@Serializable
+enum class EdgeColorMode {
+    THEME,
+    RGB_CYCLE,
+    RAINBOW_FLOW,
+    CUSTOM_RGB
+}
+
+@Serializable
 enum class VisualizerReactivityMode {
     ADAPTIVE_INTENSITY,
     FREQUENCY,
@@ -65,19 +81,32 @@ enum class BackgroundStyle {
 }
 
 @Serializable
+data class EdgeVisualizerConfig(
+    val style: EdgeVisualizerStyle = EdgeVisualizerStyle.FLUID_CURTAIN,
+    val colorMode: EdgeColorMode = EdgeColorMode.RAINBOW_FLOW,
+    val customColorArgb: Long = 0xFF00E5FFL,
+    val reactivityGain: Float = 1.55f,
+    val borderThickness: Float = 1.15f,
+    val centerDistortionStrength: Float = 0.75f,
+    val pixelSize: Float = 0.48f,
+    val colorSpeed: Float = 1.2f
+)
+
+@Serializable
 data class VisualizerConfig(
-    val style: VisualizerStyle = VisualizerStyle.NCS_RADIAL,
+    val style: VisualizerStyle = VisualizerStyle.BORDER_PULSE,
     val ncsStyle: NcsVisualStyle = NcsVisualStyle.PARTICLE_MESH,
     val reactivityMode: VisualizerReactivityMode = VisualizerReactivityMode.ADAPTIVE_INTENSITY,
     val resolutionBands: Int = 64,
-    val strength: Float = 1.0f,
-    val bassReactivity: Float = 1.25f,
-    val smoothing: Float = 0.72f,
+    val strength: Float = 1.25f,
+    val bassReactivity: Float = 1.40f,
+    val smoothing: Float = 0.70f,
     val themeId: String = "ncs_electric_cyan",
-    val glowIntensity: Float = 0.90f,
+    val glowIntensity: Float = 0.95f,
     val centerX: Float = 0.5f,
     val centerY: Float = 0.5f,
-    val scale: Float = 1.0f
+    val scale: Float = 1.0f,
+    val edgeConfig: EdgeVisualizerConfig = EdgeVisualizerConfig()
 ) {
     init {
         require(resolutionBands in 16..512) { "Resolution bands must be between 16 and 512." }
@@ -88,9 +117,9 @@ data class VisualizerConfig(
 data class AodCustomSettings(
     val useCustomSettings: Boolean = false,
     val displayMode: StageDisplayMode = StageDisplayMode.VISUALIZER_AND_LYRICS,
-    val visualizerStyle: VisualizerStyle = VisualizerStyle.NCS_RADIAL,
+    val visualizerStyle: VisualizerStyle = VisualizerStyle.BORDER_PULSE,
     val ncsStyle: NcsVisualStyle = NcsVisualStyle.PARTICLE_MESH,
-    val lyricStyle: LyricVisualStyle = LyricVisualStyle.CLASSIC_HIGHLIGHT,
+    val lyricStyle: LyricVisualStyle = LyricVisualStyle.LIQUID_CRYSTAL,
     val lyricFocusMode: LyricFocusMode = LyricFocusMode.SIMPMUSIC_DEPTH_BLUR,
     val themeId: String = "oled_monochrome",
     val targetFps: TargetFps = TargetFps.FPS_45,

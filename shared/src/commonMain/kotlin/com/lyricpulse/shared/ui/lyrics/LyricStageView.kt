@@ -58,13 +58,16 @@ import com.lyricpulse.shared.model.LyricLine
 import com.lyricpulse.shared.model.LyricSyncType
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.LyricVisualStyle
+import com.lyricpulse.shared.model.LyricWord
 import com.lyricpulse.shared.model.VisualizerConfig
 import com.lyricpulse.shared.sync.SyncSnapshot
 import com.lyricpulse.shared.sync.WordSyncProgress
 import com.lyricpulse.shared.ui.theme.VisualizerTheme
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.sin
 
 @Composable
 fun LyricStageView(
@@ -84,7 +87,7 @@ fun LyricStageView(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = "Waiting for Now Playing",
-                    color = theme.lyricActiveColor.copy(alpha = 0.9f),
+                    color = theme.lyricActiveColor.copy(alpha = if (isAodMode) 0.78f else 0.9f),
                     fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
@@ -107,7 +110,7 @@ fun LyricStageView(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = track.title,
-                    color = theme.lyricActiveColor,
+                    color = theme.lyricActiveColor.copy(alpha = if (isAodMode) 0.85f else 1f),
                     fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
@@ -119,35 +122,6 @@ fun LyricStageView(
                     fontSize = 15.sp,
                     textAlign = TextAlign.Center
                 )
-            }
-        }
-        return
-    }
-
-    if (isAodMode) {
-        val activeLine = snapshot.activeLine ?: track.lines.firstOrNull()
-        val nextLine = track.lines.getOrNull((snapshot.activeLineIndex + 1).coerceAtLeast(0))
-        Box(modifier = modifier.fillMaxSize().padding(horizontal = 28.dp), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (activeLine != null) {
-                    Text(
-                        text = activeLine.text,
-                        color = theme.lyricActiveColor.copy(alpha = 0.92f),
-                        fontSize = 28.sp,
-                        lineHeight = 36.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
-                    )
-                }
-                if (nextLine != null && nextLine.id != activeLine?.id) {
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = nextLine.text,
-                        color = theme.lyricInactiveColor.copy(alpha = 0.5f),
-                        fontSize = 18.sp,
-                        textAlign = TextAlign.Center
-                    )
-                }
             }
         }
         return
@@ -211,7 +185,7 @@ fun LyricStageView(
                 start = if (isInsideRound) 16.dp else 24.dp,
                 end = if (isInsideRound) 16.dp else 24.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(if (isInsideRound) 14.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isInsideRound) 14.dp else 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxSize()
         ) {
@@ -222,12 +196,22 @@ fun LyricStageView(
                 val isActive = index == snapshot.activeLineIndex
                 val distance = abs(index - snapshot.activeLineIndex.coerceAtLeast(0))
 
+                val effectiveWords = if (isActive) {
+                    if (snapshot.wordProgresses.isNotEmpty()) {
+                        snapshot.wordProgresses
+                    } else {
+                        synthesizeWordProgresses(line, snapshot.lineProgress)
+                    }
+                } else {
+                    emptyList()
+                }
+
                 LyricLineRow(
                     line = line,
                     isActive = isActive,
                     distanceFromActive = distance,
                     lineProgress = if (isActive) snapshot.lineProgress else 0f,
-                    wordProgresses = if (isActive) snapshot.wordProgresses else emptyList(),
+                    wordProgresses = effectiveWords,
                     lyricStyle = lyricStyle,
                     lyricFocusMode = lyricFocusMode,
                     stageOriginX = stageOriginX,
@@ -239,10 +223,33 @@ fun LyricStageView(
                     circleDiameterDp = circleDiameterDp,
                     theme = theme,
                     bassEnergy = bassEnergy,
+                    isAodMode = isAodMode,
                     onClick = { onSelectLine(line) }
                 )
             }
         }
+    }
+}
+
+private fun synthesizeWordProgresses(line: LyricLine, lineProgress: Float): List<WordSyncProgress> {
+    val tokens = line.text.split(Regex("""\s+""")).filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return emptyList()
+    val span = (line.endTimeMs - line.startTimeMs).coerceAtLeast(tokens.size * 120L)
+    val clampedLineP = lineProgress.coerceIn(0f, 1f)
+    val total = tokens.size.toFloat()
+
+    return tokens.mapIndexed { idx, tok ->
+        val startFrac = idx / total
+        val endFrac = (idx + 1) / total
+        val wordProgress = ((clampedLineP - startFrac) / (endFrac - startFrac)).coerceIn(0f, 1f)
+        val wStart = line.startTimeMs + (startFrac * span).toLong()
+        val wEnd = line.startTimeMs + (endFrac * span).toLong()
+        WordSyncProgress(
+            word = LyricWord(tok, wStart, wEnd, isInterpolated = true),
+            progress = wordProgress,
+            isActive = clampedLineP >= startFrac && clampedLineP <= endFrac,
+            isPassed = clampedLineP > endFrac
+        )
     }
 }
 
@@ -265,13 +272,14 @@ private fun LyricLineRow(
     circleDiameterDp: Dp,
     theme: VisualizerTheme,
     bassEnergy: Float,
+    isAodMode: Boolean,
     onClick: () -> Unit
 ) {
     var rowCenterX by remember { mutableFloatStateOf(circleCenterX) }
     var rowCenterY by remember { mutableFloatStateOf(circleCenterY) }
     val isInsideRound = lyricFocusMode == LyricFocusMode.INSIDE_ROUND_VISUALIZER
 
-    val (targetAlpha, targetBlurDp) = when (lyricFocusMode) {
+    val (rawAlpha, targetBlurDp) = when (lyricFocusMode) {
         LyricFocusMode.INSIDE_ROUND_VISUALIZER -> {
             val radialDist = hypot(rowCenterX - circleCenterX, rowCenterY - circleCenterY)
             when {
@@ -300,6 +308,12 @@ private fun LyricLineRow(
         }
     }
 
+    val targetAlpha = if (isAodMode) {
+        rawAlpha * if (isActive) 0.94f else 0.72f
+    } else {
+        rawAlpha
+    }
+
     val animatedAlpha by animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
@@ -326,9 +340,9 @@ private fun LyricLineRow(
             .background(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        Color(0xFF0E1016).copy(alpha = 0.56f),
+                        Color(0xFF0E1016).copy(alpha = if (isAodMode) 0.42f else 0.56f),
                         theme.primaryAccent.copy(alpha = 0.20f + lineProgress * 0.14f),
-                        Color(0xFF0E1016).copy(alpha = 0.56f)
+                        Color(0xFF0E1016).copy(alpha = if (isAodMode) 0.42f else 0.56f)
                     )
                 ),
                 shape = shape
@@ -349,10 +363,11 @@ private fun LyricLineRow(
                 vertical = if (isInsideRound) 10.dp else 14.dp
             )
     } else {
+        val extraGravityHeadroom = if (isActive && lyricStyle == LyricVisualStyle.GRAVITY_TOSS) 18.dp else 0.dp
         widthModifier
             .padding(
                 horizontal = if (isInsideRound) 8.dp else 12.dp,
-                vertical = if (isInsideRound) 4.dp else 6.dp
+                vertical = (if (isInsideRound) 4.dp else 6.dp) + extraGravityHeadroom
             )
     }
 
@@ -366,6 +381,7 @@ private fun LyricLineRow(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .graphicsLayer {
+                clip = false
                 translationX = shiftX
                 scaleX = animatedScale
                 scaleY = animatedScale
@@ -387,7 +403,7 @@ private fun LyricLineRow(
         if (isActive && wordProgresses.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(if (isInsideRound) 6.dp else 8.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 wordProgresses.forEach { wp ->
                     KineticWordToken(
@@ -426,27 +442,67 @@ private fun KineticWordToken(
         else -> 0f
     }
 
+    val gravityOffsetYDp: Float
+    val gravityScale: Float
+    val gravityTiltDeg: Float
+    val gravityAlpha: Float
+    if (lyricStyle == LyricVisualStyle.GRAVITY_TOSS) {
+        when {
+            wordProgress.isActive -> {
+                val p = wordProgress.progress.coerceIn(0f, 1f)
+                // Launched upward from below (+32dp) into a gravity-pulled parabolic arc (apex -44dp) back down to 0dp
+                val fromBottom = (1f - p) * (1f - p) * 32f
+                val parabolicApex = -54f * (4f * p * (1f - p))
+                gravityOffsetYDp = fromBottom + parabolicApex
+                gravityScale = 1.0f + 0.26f * sin(p * PI.toFloat())
+                gravityTiltDeg = (0.45f - p) * -7.5f
+                gravityAlpha = 0.55f + 0.45f * sin((p * 0.8f + 0.2f) * PI.toFloat()).coerceAtLeast(0.4f)
+            }
+            wordProgress.isPassed -> {
+                gravityOffsetYDp = 0f
+                gravityScale = 1.0f
+                gravityTiltDeg = 0f
+                gravityAlpha = 1.0f
+            }
+            else -> {
+                gravityOffsetYDp = 30f
+                gravityScale = 0.84f
+                gravityTiltDeg = 3f
+                gravityAlpha = 0.36f
+            }
+        }
+    } else {
+        gravityOffsetYDp = 0f
+        gravityScale = 1.0f
+        gravityTiltDeg = 0f
+        gravityAlpha = 1.0f
+    }
+
     val targetOffsetY = when (lyricStyle) {
+        LyricVisualStyle.GRAVITY_TOSS -> gravityOffsetYDp.dp
         LyricVisualStyle.DYNAMIC_RAISING -> if (wordProgress.isActive) (-7).dp else if (wordProgress.isPassed) (-2).dp else 2.dp
         LyricVisualStyle.LIQUID_CRYSTAL -> if (wordProgress.isActive) (-3).dp else 0.dp
         LyricVisualStyle.POPPING_UP -> if (wordProgress.isActive) (-5).dp else 0.dp
         LyricVisualStyle.CLASSIC_HIGHLIGHT -> 0.dp
     }
-    val offsetY by animateDpAsState(
+    val animatedOffsetY by animateDpAsState(
         targetValue = targetOffsetY,
         animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.72f)
     )
+    val effectiveOffsetY = if (lyricStyle == LyricVisualStyle.GRAVITY_TOSS) targetOffsetY else animatedOffsetY
 
     val targetScale = when (lyricStyle) {
+        LyricVisualStyle.GRAVITY_TOSS -> gravityScale
         LyricVisualStyle.POPPING_UP -> if (wordProgress.isActive) 1.18f else if (wordProgress.isPassed) 1.03f else 0.97f
         LyricVisualStyle.DYNAMIC_RAISING -> if (wordProgress.isActive) 1.10f else 1.0f
         LyricVisualStyle.LIQUID_CRYSTAL -> if (wordProgress.isActive) 1.08f else 1.0f
         LyricVisualStyle.CLASSIC_HIGHLIGHT -> 1.0f
     }
-    val wordScale by animateFloatAsState(
+    val animatedWordScale by animateFloatAsState(
         targetValue = targetScale,
         animationSpec = spring(stiffness = Spring.StiffnessMedium, dampingRatio = 0.68f)
     )
+    val effectiveScale = if (lyricStyle == LyricVisualStyle.GRAVITY_TOSS) targetScale else animatedWordScale
 
     val targetColor = when {
         wordProgress.isActive && lyricStyle == LyricVisualStyle.LIQUID_CRYSTAL -> Color.White
@@ -466,9 +522,11 @@ private fun KineticWordToken(
         lineHeight = lineHeight,
         fontWeight = if (activeFactor > 0f) FontWeight.Bold else FontWeight.Medium,
         modifier = Modifier.graphicsLayer {
-            translationY = offsetY.toPx()
-            scaleX = wordScale
-            scaleY = wordScale
+            translationY = effectiveOffsetY.toPx()
+            scaleX = effectiveScale
+            scaleY = effectiveScale
+            rotationZ = gravityTiltDeg
+            alpha = gravityAlpha
         }
     )
 }

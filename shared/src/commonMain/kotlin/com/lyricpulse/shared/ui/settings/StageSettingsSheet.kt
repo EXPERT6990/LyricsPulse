@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -43,6 +44,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyricpulse.shared.model.BackgroundStyle
+import com.lyricpulse.shared.model.EdgeColorMode
+import com.lyricpulse.shared.model.EdgeVisualizerStyle
 import com.lyricpulse.shared.model.LyricFocusMode
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.LyricVisualStyle
@@ -340,6 +343,7 @@ fun StageSettingsOverlay(
                         }
 
                         if (preferences.visualizerConfig.style == VisualizerStyle.BORDER_PULSE) {
+                            val ec = preferences.visualizerConfig.edgeConfig
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -374,6 +378,226 @@ fun StageSettingsOverlay(
                                         }
                                     )
                                 }
+
+                                Text("Edge Effect Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        EdgeVisualizerStyle.FLUID_CURTAIN to "Fluid Bloom",
+                                        EdgeVisualizerStyle.PIXEL_DISTORTION to "Pixel Warp",
+                                        EdgeVisualizerStyle.PLASMA_SPIKES to "Plasma Spikes"
+                                    ),
+                                    selected = ec.style,
+                                    theme = theme,
+                                    onSelect = { edgeStyle ->
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    edgeConfig = ec.copy(style = edgeStyle)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+
+                                Text("Edge Color Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        EdgeColorMode.RAINBOW_FLOW to "Rainbow",
+                                        EdgeColorMode.RGB_CYCLE to "RGB Cycle",
+                                        EdgeColorMode.THEME to "Theme",
+                                        EdgeColorMode.CUSTOM_RGB to "Custom RGB"
+                                    ),
+                                    selected = ec.colorMode,
+                                    theme = theme,
+                                    onSelect = { colorMode ->
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    edgeConfig = ec.copy(colorMode = colorMode)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+
+                                if (ec.colorMode == EdgeColorMode.RAINBOW_FLOW || ec.colorMode == EdgeColorMode.RGB_CYCLE) {
+                                    SliderControl(
+                                        label = "RGB / Rainbow Flow Speed",
+                                        valueText = "${(ec.colorSpeed * 100).roundToInt()}%",
+                                        value = ec.colorSpeed,
+                                        range = 0.0f..3.0f,
+                                        theme = theme,
+                                        onValueChange = { speed ->
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                                        edgeConfig = ec.copy(colorSpeed = speed)
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+
+                                if (ec.colorMode == EdgeColorMode.CUSTOM_RGB) {
+                                    val presetSwatches = listOf(
+                                        0xFF00E5FFL,
+                                        0xFFFF2A6DL,
+                                        0xFF00FF87L,
+                                        0xFFFFD500L,
+                                        0xFF7C4DFFL,
+                                        0xFFFF4D4DL,
+                                        0xFFFFFFFFL
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        presetSwatches.forEach { argb ->
+                                            val isSwatchSelected = ec.customColorArgb == argb
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color(argb.toInt()))
+                                                    .border(
+                                                        width = if (isSwatchSelected) 2.5.dp else 1.dp,
+                                                        color = if (isSwatchSelected) Color.White else Color.White.copy(alpha = 0.35f),
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        onUpdatePreferences(
+                                                            preferences.copy(
+                                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                                    edgeConfig = ec.copy(customColorArgb = argb)
+                                                                )
+                                                            )
+                                                        )
+                                                    }
+                                            )
+                                        }
+                                    }
+
+                                    val rInt = ((ec.customColorArgb shr 16) and 0xFF).toInt()
+                                    val gInt = ((ec.customColorArgb shr 8) and 0xFF).toInt()
+                                    val bInt = (ec.customColorArgb and 0xFF).toInt()
+                                    fun buildArgb(r: Int, g: Int, b: Int): Long =
+                                        (0xFFL shl 24) or ((r.coerceIn(0, 255).toLong()) shl 16) or ((g.coerceIn(0, 255).toLong()) shl 8) or b.coerceIn(0, 255).toLong()
+
+                                    SliderControl(
+                                        label = "Red Channel",
+                                        valueText = "$rInt",
+                                        value = rInt.toFloat(),
+                                        range = 0f..255f,
+                                        theme = theme,
+                                        onValueChange = {
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                                        edgeConfig = ec.copy(customColorArgb = buildArgb(it.roundToInt(), gInt, bInt))
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    )
+                                    SliderControl(
+                                        label = "Green Channel",
+                                        valueText = "$gInt",
+                                        value = gInt.toFloat(),
+                                        range = 0f..255f,
+                                        theme = theme,
+                                        onValueChange = {
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                                        edgeConfig = ec.copy(customColorArgb = buildArgb(rInt, it.roundToInt(), bInt))
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    )
+                                    SliderControl(
+                                        label = "Blue Channel",
+                                        valueText = "$bInt",
+                                        value = bInt.toFloat(),
+                                        range = 0f..255f,
+                                        theme = theme,
+                                        onValueChange = {
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                                        edgeConfig = ec.copy(customColorArgb = buildArgb(rInt, gInt, it.roundToInt()))
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+
+                                SliderControl(
+                                    label = "Edge Audio Reactivity",
+                                    valueText = "${(ec.reactivityGain * 100).roundToInt()}%",
+                                    value = ec.reactivityGain,
+                                    range = 0.5f..3.0f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    edgeConfig = ec.copy(reactivityGain = it)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+                                SliderControl(
+                                    label = "Border Thickness & Reach",
+                                    valueText = "${(ec.borderThickness * 100).roundToInt()}%",
+                                    value = ec.borderThickness,
+                                    range = 0.45f..2.5f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    edgeConfig = ec.copy(borderThickness = it)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+                                SliderControl(
+                                    label = "Center Pixel Distortion",
+                                    valueText = "${(ec.centerDistortionStrength * 100).roundToInt()}%",
+                                    value = ec.centerDistortionStrength,
+                                    range = 0.0f..2.0f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    edgeConfig = ec.copy(centerDistortionStrength = it)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+                                SliderControl(
+                                    label = "Pixel Distortion Size",
+                                    valueText = "${(ec.pixelSize * 100).roundToInt()}%",
+                                    value = ec.pixelSize,
+                                    range = 0.0f..1.0f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    edgeConfig = ec.copy(pixelSize = it)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
                             }
                         }
 
@@ -478,6 +702,7 @@ fun StageSettingsOverlay(
                         SegmentedOptionRow(
                             options = listOf(
                                 LyricVisualStyle.LIQUID_CRYSTAL to "Liquid Crystal",
+                                LyricVisualStyle.GRAVITY_TOSS to "Gravity Toss",
                                 LyricVisualStyle.DYNAMIC_RAISING to "Raising",
                                 LyricVisualStyle.CLASSIC_HIGHLIGHT to "Classic",
                                 LyricVisualStyle.POPPING_UP to "Pop-Up"
@@ -721,7 +946,7 @@ fun StageSettingsOverlay(
                                         )
                                     }
                                 )
-                                if (preferences.aodCustomSettings.visualizerStyle == VisualizerStyle.NCS_RADIAL) {
+                                    if (preferences.aodCustomSettings.visualizerStyle == VisualizerStyle.NCS_RADIAL) {
                                     Text("AOD NCS Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
                                     SegmentedOptionRow(
                                         options = listOf(
@@ -737,6 +962,37 @@ fun StageSettingsOverlay(
                                         }
                                     )
                                 }
+                                Text("AOD Lyric Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        LyricVisualStyle.LIQUID_CRYSTAL to "Liquid Crystal",
+                                        LyricVisualStyle.GRAVITY_TOSS to "Gravity Toss",
+                                        LyricVisualStyle.DYNAMIC_RAISING to "Raising",
+                                        LyricVisualStyle.CLASSIC_HIGHLIGHT to "Classic",
+                                        LyricVisualStyle.POPPING_UP to "Pop-Up"
+                                    ),
+                                    selected = preferences.aodCustomSettings.lyricStyle,
+                                    theme = theme,
+                                    onSelect = {
+                                        onUpdatePreferences(
+                                            preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(lyricStyle = it))
+                                        )
+                                    }
+                                )
+                                Text("AOD Lyric Blur / Mask", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        LyricFocusMode.SIMPMUSIC_DEPTH_BLUR to "SimpMusic Blur",
+                                        LyricFocusMode.STANDARD to "Sharp All"
+                                    ),
+                                    selected = preferences.aodCustomSettings.lyricFocusMode,
+                                    theme = theme,
+                                    onSelect = {
+                                        onUpdatePreferences(
+                                            preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(lyricFocusMode = it))
+                                        )
+                                    }
+                                )
                             }
                         }
 

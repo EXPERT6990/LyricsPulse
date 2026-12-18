@@ -118,4 +118,49 @@ object VisualizerThemes {
 
     fun byId(id: String): VisualizerTheme =
         all.firstOrNull { it.id == id } ?: NcsElectricCyan
+
+    fun resolveEdgePalette(
+        theme: VisualizerTheme,
+        colorMode: com.lyricpulse.shared.model.EdgeColorMode,
+        customColorArgb: Long,
+        timeSec: Float,
+        colorSpeed: Float
+    ): List<Color> {
+        return when (colorMode) {
+            com.lyricpulse.shared.model.EdgeColorMode.THEME -> theme.accentGradientColors
+            com.lyricpulse.shared.model.EdgeColorMode.RGB_CYCLE -> {
+                val baseHue = ((timeSec * colorSpeed * 95f) % 360f + 360f) % 360f
+                listOf(
+                    Color.hsv(baseHue, 0.95f, 1f),
+                    Color.hsv((baseHue + 120f) % 360f, 0.95f, 1f),
+                    Color.hsv((baseHue + 240f) % 360f, 0.95f, 1f),
+                    Color.hsv(baseHue, 0.95f, 1f)
+                )
+            }
+            com.lyricpulse.shared.model.EdgeColorMode.RAINBOW_FLOW -> {
+                val shift = ((timeSec * colorSpeed * 55f) % 360f + 360f) % 360f
+                val stops = 7
+                List(stops + 1) { idx ->
+                    val hue = (shift + (idx % stops) * (360f / stops)) % 360f
+                    Color.hsv(hue, 0.96f, 1f)
+                }
+            }
+            com.lyricpulse.shared.model.EdgeColorMode.CUSTOM_RGB -> {
+                val base = Color(customColorArgb.toInt())
+                val bright = Color(
+                    red = (base.red * 0.65f + 0.35f).coerceIn(0f, 1f),
+                    green = (base.green * 0.65f + 0.35f).coerceIn(0f, 1f),
+                    blue = (base.blue * 0.65f + 0.35f).coerceIn(0f, 1f),
+                    alpha = 1f
+                )
+                val deep = Color(
+                    red = (base.red * 0.62f).coerceIn(0f, 1f),
+                    green = (base.green * 0.62f).coerceIn(0f, 1f),
+                    blue = (base.blue * 0.62f).coerceIn(0f, 1f),
+                    alpha = 1f
+                )
+                listOf(base, bright, deep, base)
+            }
+        }
+    }
 }

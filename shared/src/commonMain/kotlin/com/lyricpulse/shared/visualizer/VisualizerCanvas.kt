@@ -21,6 +21,7 @@ import com.lyricpulse.shared.model.VisualizerReactivityMode
 import com.lyricpulse.shared.model.VisualizerStyle
 import com.lyricpulse.shared.ui.theme.VisualizerTheme
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.pow
@@ -506,61 +507,97 @@ private fun DrawScope.drawFluidEdgeBloom(
     val h = size.height
     if (w <= 0f || h <= 0f) return
 
+    val ec = config.edgeConfig
     val bands = spectrum.bands
     val count = bands.size.coerceAtLeast(16)
-    val glowScale = config.glowIntensity.coerceIn(0.35f, 1.6f)
+    val glowScale = config.glowIntensity.coerceIn(0.35f, 1.8f)
+    val thicknessScale = ec.borderThickness.coerceIn(0.45f, 2.5f)
+    val reactivityGain = ec.reactivityGain.coerceIn(0.45f, 3.0f)
+    val centerDistortion = ec.centerDistortionStrength.coerceIn(0f, 2.0f)
+    val pixelGranularity = ec.pixelSize.coerceIn(0f, 1.0f)
     val isAdaptive = config.reactivityMode == VisualizerReactivityMode.ADAPTIVE_INTENSITY
 
-    val intensityDrive = when (config.reactivityMode) {
-        VisualizerReactivityMode.ADAPTIVE_INTENSITY -> (spectrum.overallIntensity * 0.65f + spectrum.beatPulse * 0.55f).coerceIn(0f, 1.25f)
-        VisualizerReactivityMode.FREQUENCY -> (spectrum.bassEnergy * 0.45f + spectrum.midEnergy * 0.35f).coerceIn(0f, 1.1f)
-        VisualizerReactivityMode.HYBRID -> (spectrum.overallIntensity * 0.48f + spectrum.beatPulse * 0.45f).coerceIn(0f, 1.2f)
+    val rawDrive = when (config.reactivityMode) {
+        VisualizerReactivityMode.ADAPTIVE_INTENSITY ->
+            (spectrum.beatPulse.pow(0.70f) * 0.62f + spectrum.overallIntensity * 0.48f + spectrum.bassEnergy * 0.28f)
+        VisualizerReactivityMode.FREQUENCY ->
+            (spectrum.bassEnergy * 0.52f + spectrum.midEnergy * 0.42f + spectrum.trebleEnergy * 0.25f)
+        VisualizerReactivityMode.HYBRID ->
+            (spectrum.overallIntensity * 0.50f + spectrum.beatPulse.pow(0.75f) * 0.52f + spectrum.midEnergy * 0.24f)
     }
+    val intensityDrive = (rawDrive * reactivityGain * config.strength.coerceIn(0.4f, 2.2f)).coerceIn(0.02f, 2.2f)
 
     val minDim = min(w, h)
-    val baseThickness = (6.5f * density) + (intensityDrive * 9f * density)
-    val waveReach = minDim * (0.028f + intensityDrive * 0.056f) * glowScale
-    val bloomDepth = (baseThickness + waveReach * 1.15f + 18f * density * glowScale)
-        .coerceAtMost(minDim * 0.24f)
+    val center = Offset(w / 2f, h / 2f)
+    val baseThickness = ((5.5f * density) + (intensityDrive * 10f * density)) * thicknessScale
+    val waveReach = minDim * (0.026f + intensityDrive * 0.058f) * thicknessScale * glowScale.coerceAtMost(1.35f)
+    val bloomDepth = (baseThickness + waveReach * 1.25f + 20f * density * glowScale)
+        .coerceAtMost(minDim * 0.30f)
 
-    val palette = theme.accentGradientColors
+    val palette = com.lyricpulse.shared.ui.theme.VisualizerThemes.resolveEdgePalette(
+        theme = theme,
+        colorMode = ec.colorMode,
+        customColorArgb = ec.customColorArgb,
+        timeSec = timeSec,
+        colorSpeed = ec.colorSpeed
+    )
     val sweepBrush = Brush.sweepGradient(
         colors = palette,
-        center = Offset(w / 2f, h / 2f)
+        center = center
     )
 
     fun edgeOffsetAt(t: Float, phaseShift: Float, useCos: Boolean): Float {
-        val mag = bands[(t * (count - 1)).toInt().coerceIn(0, count - 1)]
+        val quantT = if (ec.style == com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION) {
+            val cols = (36 - (pixelGranularity * 20f).toInt()).coerceIn(14, 36)
+            ((t * cols).toInt().toFloat() / cols).coerceIn(0f, 1f)
+        } else {
+            t
+        }
+        val mag = bands[(quantT * (count - 1)).toInt().coerceIn(0, count - 1)]
         val bandFactor = if (isAdaptive) {
-            (0.42f + 0.58f * spectrum.overallIntensity + mag * 0.38f)
+            (0.36f + 0.64f * spectrum.overallIntensity + mag * 0.58f)
         } else {
-            (0.22f + mag * 0.95f)
+            (0.18f + mag * 1.20f)
         }
-        val osc = if (useCos) {
-            0.5f + 0.5f * cos(t * 9.5f + timeSec * 2.5f + phaseShift)
-        } else {
-            0.5f + 0.5f * sin(t * 9.5f + timeSec * 2.9f + phaseShift)
+
+        val waveShape = when (ec.style) {
+            com.lyricpulse.shared.model.EdgeVisualizerStyle.FLUID_CURTAIN -> {
+                val osc = if (useCos) {
+                    0.5f + 0.5f * cos(quantT * 9.5f + timeSec * 2.8f + phaseShift)
+                } else {
+                    0.5f + 0.5f * sin(quantT * 9.5f + timeSec * 3.1f + phaseShift)
+                }
+                val secondary = 0.5f + 0.5f * sin(quantT * 17f - timeSec * 2.0f + phaseShift * 1.7f)
+                osc * 0.65f + secondary * 0.35f
+            }
+            com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION -> {
+                val pulseOsc = 0.55f + 0.45f * sin(quantT * 14f + timeSec * 4.2f + phaseShift)
+                (0.45f + mag * 0.75f) * pulseOsc
+            }
+            com.lyricpulse.shared.model.EdgeVisualizerStyle.PLASMA_SPIKES -> {
+                val spike = abs(sin(quantT * 22f + timeSec * 5.2f + phaseShift)).pow(1.4f)
+                val surge = 0.5f + 0.5f * cos(quantT * 11f - timeSec * 3.4f + phaseShift)
+                spike * 0.70f + surge * 0.30f
+            }
         }
-        val secondary = 0.5f + 0.5f * sin(t * 17f - timeSec * 1.8f + phaseShift * 1.7f)
-        val wave = osc * 0.68f + secondary * 0.32f
-        val taper = sin(t * PI.toFloat()).pow(0.35f)
-        return baseThickness + taper * wave * bandFactor * waveReach
+        val taper = sin(t * PI.toFloat()).pow(0.28f)
+        return (baseThickness + taper * waveShape * bandFactor * waveReach).coerceAtMost(minDim * 0.32f)
     }
 
-    val steps = 40
+    val steps = if (ec.style == com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION) 36 else 44
     val topWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 0f, false) }
     val rightWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 1.4f, true) }
     val bottomWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 2.8f, false) }
     val leftWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 4.1f, true) }
 
     // 1. Soft inward-fading bloom curtains anchored flush on all 4 physical borders
-    val bloomAlpha = (0.30f + intensityDrive * 0.24f).coerceIn(0.24f, 0.58f)
+    val bloomAlpha = (0.28f + intensityDrive * 0.24f).coerceIn(0.22f, 0.64f)
     val bloomColor = palette.first()
     val bloomMid = palette[palette.size / 2]
 
     drawRect(
         brush = Brush.verticalGradient(
-            colors = listOf(bloomColor.copy(alpha = bloomAlpha), bloomMid.copy(alpha = bloomAlpha * 0.32f), Color.Transparent),
+            colors = listOf(bloomColor.copy(alpha = bloomAlpha), bloomMid.copy(alpha = bloomAlpha * 0.35f), Color.Transparent),
             startY = 0f,
             endY = bloomDepth
         ),
@@ -569,7 +606,7 @@ private fun DrawScope.drawFluidEdgeBloom(
     )
     drawRect(
         brush = Brush.verticalGradient(
-            colors = listOf(Color.Transparent, bloomMid.copy(alpha = bloomAlpha * 0.32f), bloomColor.copy(alpha = bloomAlpha)),
+            colors = listOf(Color.Transparent, bloomMid.copy(alpha = bloomAlpha * 0.35f), bloomColor.copy(alpha = bloomAlpha)),
             startY = h - bloomDepth,
             endY = h
         ),
@@ -578,7 +615,7 @@ private fun DrawScope.drawFluidEdgeBloom(
     )
     drawRect(
         brush = Brush.horizontalGradient(
-            colors = listOf(bloomMid.copy(alpha = bloomAlpha), bloomColor.copy(alpha = bloomAlpha * 0.32f), Color.Transparent),
+            colors = listOf(bloomMid.copy(alpha = bloomAlpha), bloomColor.copy(alpha = bloomAlpha * 0.35f), Color.Transparent),
             startX = 0f,
             endX = bloomDepth
         ),
@@ -587,7 +624,7 @@ private fun DrawScope.drawFluidEdgeBloom(
     )
     drawRect(
         brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, bloomColor.copy(alpha = bloomAlpha * 0.32f), bloomMid.copy(alpha = bloomAlpha)),
+            colors = listOf(Color.Transparent, bloomColor.copy(alpha = bloomAlpha * 0.35f), bloomMid.copy(alpha = bloomAlpha)),
             startX = w - bloomDepth,
             endX = w
         ),
@@ -595,75 +632,142 @@ private fun DrawScope.drawFluidEdgeBloom(
         size = Size(bloomDepth, h)
     )
 
-    // 2. Four explicit filled fluid polygons anchored flush along y=0, x=w, y=h, x=0 (zero gap, no EvenOdd inversion)
-    val topPoly = Path().apply {
-        moveTo(0f, 0f)
-        lineTo(w, 0f)
-        for (i in steps downTo 0) {
-            lineTo((i.toFloat() / steps) * w, topWave[i])
+    // 2. Four explicit filled polygons flush along y=0, x=w, y=h, x=0
+    val fillAlpha = (0.72f + intensityDrive * 0.16f).coerceIn(0.65f, 0.94f)
+    if (ec.style == com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION) {
+        val segW = w / steps
+        val segH = h / steps
+        val gap = (1.5f + pixelGranularity * 2.5f) * density
+        for (i in 0 until steps) {
+            val t = i.toFloat() / steps
+            val c = palette[(t * (palette.size - 1)).toInt().coerceIn(0, palette.lastIndex)]
+            val cellColor = c.copy(alpha = fillAlpha)
+            // Top & bottom quantized pixel bars
+            drawRect(cellColor, topLeft = Offset(i * segW + gap * 0.5f, 0f), size = Size((segW - gap).coerceAtLeast(2f), topWave[i]))
+            drawRect(cellColor, topLeft = Offset(i * segW + gap * 0.5f, h - bottomWave[i]), size = Size((segW - gap).coerceAtLeast(2f), bottomWave[i]))
+            // Left & right quantized pixel bars
+            drawRect(cellColor, topLeft = Offset(0f, i * segH + gap * 0.5f), size = Size(leftWave[i], (segH - gap).coerceAtLeast(2f)))
+            drawRect(cellColor, topLeft = Offset(w - rightWave[i], i * segH + gap * 0.5f), size = Size(rightWave[i], (segH - gap).coerceAtLeast(2f)))
         }
-        close()
-    }
-    val rightPoly = Path().apply {
-        moveTo(w, 0f)
-        lineTo(w, h)
-        for (i in steps downTo 0) {
-            lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
+    } else {
+        val topPoly = Path().apply {
+            moveTo(0f, 0f)
+            lineTo(w, 0f)
+            for (i in steps downTo 0) lineTo((i.toFloat() / steps) * w, topWave[i])
+            close()
         }
-        close()
-    }
-    val bottomPoly = Path().apply {
-        moveTo(w, h)
-        lineTo(0f, h)
-        for (i in 0..steps) {
-            lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
+        val rightPoly = Path().apply {
+            moveTo(w, 0f)
+            lineTo(w, h)
+            for (i in steps downTo 0) lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
+            close()
         }
-        close()
-    }
-    val leftPoly = Path().apply {
-        moveTo(0f, h)
-        lineTo(0f, 0f)
-        for (i in 0..steps) {
-            lineTo(leftWave[i], (i.toFloat() / steps) * h)
+        val bottomPoly = Path().apply {
+            moveTo(w, h)
+            lineTo(0f, h)
+            for (i in 0..steps) lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
+            close()
         }
-        close()
+        val leftPoly = Path().apply {
+            moveTo(0f, h)
+            lineTo(0f, 0f)
+            for (i in 0..steps) lineTo(leftWave[i], (i.toFloat() / steps) * h)
+            close()
+        }
+        drawPath(topPoly, brush = sweepBrush, alpha = fillAlpha)
+        drawPath(rightPoly, brush = sweepBrush, alpha = fillAlpha)
+        drawPath(bottomPoly, brush = sweepBrush, alpha = fillAlpha)
+        drawPath(leftPoly, brush = sweepBrush, alpha = fillAlpha)
     }
 
-    val fillAlpha = (0.72f + intensityDrive * 0.22f).coerceIn(0.65f, 0.94f)
-    drawPath(topPoly, brush = sweepBrush, alpha = fillAlpha)
-    drawPath(rightPoly, brush = sweepBrush, alpha = fillAlpha)
-    drawPath(bottomPoly, brush = sweepBrush, alpha = fillAlpha)
-    drawPath(leftPoly, brush = sweepBrush, alpha = fillAlpha)
-
-    // 3. Continuous inner fluid crest strokes with luminous bloom
+    // 3. Continuous inner wave crest glow + white rim
     val crestPath = Path().apply {
         for (i in 0..steps) {
             val x = (i.toFloat() / steps) * w
             val y = topWave[i]
             if (i == 0) moveTo(x, y) else lineTo(x, y)
         }
-        for (i in 0..steps) {
-            lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
-        }
-        for (i in steps downTo 0) {
-            lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
-        }
-        for (i in steps downTo 0) {
-            lineTo(leftWave[i], (i.toFloat() / steps) * h)
-        }
+        for (i in 0..steps) lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
+        for (i in steps downTo 0) lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
+        for (i in steps downTo 0) lineTo(leftWave[i], (i.toFloat() / steps) * h)
         close()
     }
-
     drawPath(
         path = crestPath,
         brush = sweepBrush,
-        alpha = (0.38f + intensityDrive * 0.26f).coerceIn(0.28f, 0.72f),
+        alpha = (0.36f + intensityDrive * 0.24f).coerceIn(0.28f, 0.78f),
         style = Stroke(width = 10f * density * glowScale, join = StrokeJoin.Round),
         blendMode = BlendMode.Plus
     )
     drawPath(
         path = crestPath,
-        color = Color.White.copy(alpha = (0.52f + intensityDrive * 0.28f).coerceIn(0.45f, 0.85f)),
+        color = Color.White.copy(alpha = (0.48f + intensityDrive * 0.28f).coerceIn(0.42f, 0.88f)),
         style = Stroke(width = 2.0f * density, join = StrokeJoin.Round)
     )
+
+    // 4. Pixel distortion jets & chromatic aberration shards pulled toward the screen center
+    if (centerDistortion > 0.02f) {
+        val blockBaseSize = (3.0f + pixelGranularity * 6.5f) * density
+        val maxPullDist = minDim * (0.045f + intensityDrive * 0.095f) * centerDistortion
+        val stride = 2
+
+        fun drawInwardPixelDistortion(edgePoint: Offset, bandIdx: Int, seed: Float) {
+            val mag = bands[bandIdx]
+            val localEnergy = (mag * 0.68f + intensityDrive * 0.42f).coerceIn(0f, 1.8f)
+            if (localEnergy < 0.14f) return
+
+            val toCenter = center - edgePoint
+            val dist = kotlin.math.hypot(toCenter.x, toCenter.y).coerceAtLeast(1f)
+            val ux = toCenter.x / dist
+            val uy = toCenter.y / dist
+
+            val color = palette[(bandIdx * palette.size / count).coerceIn(0, palette.lastIndex)]
+            val streakLen = (maxPullDist * localEnergy).coerceAtMost(dist * 0.42f)
+
+            // Chromatic RGB split ghost pixels pulled radially inward toward screen center
+            val rgbShift = (2.5f + centerDistortion * 4.5f) * density
+            val shards = 3
+            for (s in 1..shards) {
+                val frac = s.toFloat() / shards.toFloat()
+                val jitter = (0.65f + 0.35f * sin(timeSec * 6.5f + seed + s * 1.9f))
+                val travel = streakLen * frac * jitter
+                val px = edgePoint.x + ux * travel
+                val py = edgePoint.y + uy * travel
+                val sz = (blockBaseSize * (1.15f - frac * 0.48f)).coerceAtLeast(2f)
+                val alpha = ((1f - frac * 0.58f) * (0.28f + localEnergy * 0.38f)).coerceIn(0.08f, 0.78f)
+
+                // Chromatic cyan/red pixel aberration shift along radial vector
+                if (s <= 2 && centerDistortion > 0.35f) {
+                    drawRect(
+                        color = Color(0xFFFF2A6D).copy(alpha = alpha * 0.55f),
+                        topLeft = Offset(px - rgbShift * ux - sz * 0.5f, py - rgbShift * uy - sz * 0.5f),
+                        size = Size(sz, sz),
+                        blendMode = BlendMode.Plus
+                    )
+                    drawRect(
+                        color = Color(0xFF00F0FF).copy(alpha = alpha * 0.55f),
+                        topLeft = Offset(px + rgbShift * ux - sz * 0.5f, py + rgbShift * uy - sz * 0.5f),
+                        size = Size(sz, sz),
+                        blendMode = BlendMode.Plus
+                    )
+                }
+
+                drawRect(
+                    color = color.copy(alpha = alpha),
+                    topLeft = Offset(px - sz * 0.5f, py - sz * 0.5f),
+                    size = Size(sz, sz),
+                    blendMode = BlendMode.Plus
+                )
+            }
+        }
+
+        for (i in 0..steps step stride) {
+            val t = i.toFloat() / steps
+            val bIdx = (t * (count - 1)).toInt().coerceIn(0, count - 1)
+            drawInwardPixelDistortion(Offset(t * w, topWave[i]), bIdx, i * 0.7f)
+            drawInwardPixelDistortion(Offset(w - rightWave[i], t * h), (count - 1 - bIdx), i * 1.1f + 2f)
+            drawInwardPixelDistortion(Offset(t * w, h - bottomWave[i]), bIdx, i * 1.5f + 4f)
+            drawInwardPixelDistortion(Offset(leftWave[i], t * h), (count - 1 - bIdx), i * 1.9f + 6f)
+        }
+    }
 }
