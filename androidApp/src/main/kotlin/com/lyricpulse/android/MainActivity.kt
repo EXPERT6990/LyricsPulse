@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val startIntent = Intent(this@MainActivity, BorderOverlayService::class.java).apply {
                     action = BorderOverlayService.ACTION_START
+                    putExtra(BorderOverlayService.EXTRA_HIDE_WHILE_IN_APP, true)
                 }
                 ContextCompat.startForegroundService(this@MainActivity, startIntent)
             } else {
@@ -113,10 +114,24 @@ class MainActivity : ComponentActivity() {
         AndroidAudioHub.attachContext(this)
         requestInitialPermissionsIfNeeded()
 
+        val preferencesStore = AndroidPersistence.createPreferencesStore(applicationContext)
+        val initialPersisted = preferencesStore.loadStateSync()
+
+        if (initialPersisted.borderOverlayEnabled && Settings.canDrawOverlays(this)) {
+            displayController.setBorderOverlayEnabled(true)
+        }
+        if (initialPersisted.customAodEnabled && !AodMonitorService.isEnabled) {
+            val aodIntent = Intent(this, AodMonitorService::class.java).apply {
+                action = AodMonitorService.ACTION_START
+            }
+            ContextCompat.startForegroundService(this, aodIntent)
+        }
+
         setContent {
             val repository = remember {
                 LyricsRepository(cacheStore = AndroidPersistence.createTrackStore(applicationContext))
             }
+            val prefStore = remember { preferencesStore }
             val bridge = remember {
                 PlatformCapabilitiesBridge(
                     hasNotificationAccess = {
@@ -129,7 +144,7 @@ class MainActivity : ComponentActivity() {
                         AndroidAudioHub.isMediaProjectionActive
                     },
                     isCustomAodEnabled = {
-                        AodMonitorService.isEnabled
+                        AodMonitorService.isEnabled || prefStore.loadStateSync().customAodEnabled
                     },
                     onRequestNotificationAccess = {
                         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -158,6 +173,7 @@ class MainActivity : ComponentActivity() {
 
             LyricPulseStageScreen(
                 lyricsRepository = repository,
+                preferencesStore = prefStore,
                 nowPlayingProvider = AndroidNowPlayingHub,
                 audioSpectrumProvider = AndroidAudioHub,
                 displayController = displayController,
@@ -170,6 +186,24 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AndroidNowPlayingHub.startListening()
         applySystemBarMode(displayModeFlow.value)
+        if (BorderOverlayService.isRunning) {
+            startService(
+                Intent(this, BorderOverlayService::class.java).apply {
+                    action = BorderOverlayService.ACTION_APP_FOREGROUND
+                }
+            )
+        }
+    }
+
+    override fun onPause() {
+        if (BorderOverlayService.isRunning) {
+            startService(
+                Intent(this, BorderOverlayService::class.java).apply {
+                    action = BorderOverlayService.ACTION_APP_BACKGROUND
+                }
+            )
+        }
+        super.onPause()
     }
 
     private fun applySystemBarMode(mode: DisplayWindowMode) {

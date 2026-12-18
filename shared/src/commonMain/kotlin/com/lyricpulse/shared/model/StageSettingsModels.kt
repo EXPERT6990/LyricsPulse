@@ -44,6 +44,13 @@ enum class VisualizerStyle {
 }
 
 @Serializable
+enum class VisualizerReactivityMode {
+    ADAPTIVE_INTENSITY,
+    FREQUENCY,
+    HYBRID
+}
+
+@Serializable
 enum class BackgroundStyle {
     SONG_ARTWORK_BLUR,
     CUSTOM_IMAGE_OR_GIF,
@@ -54,6 +61,7 @@ enum class BackgroundStyle {
 @Serializable
 data class VisualizerConfig(
     val style: VisualizerStyle = VisualizerStyle.NCS_RADIAL,
+    val reactivityMode: VisualizerReactivityMode = VisualizerReactivityMode.ADAPTIVE_INTENSITY,
     val resolutionBands: Int = 64,
     val strength: Float = 1.0f,
     val bassReactivity: Float = 1.25f,

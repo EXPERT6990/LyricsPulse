@@ -1,6 +1,7 @@
 package com.lyricpulse.shared
 
 import com.lyricpulse.shared.model.VisualizerConfig
+import com.lyricpulse.shared.model.VisualizerReactivityMode
 import com.lyricpulse.shared.model.VisualizerStyle
 import com.lyricpulse.shared.platform.AudioCaptureMode
 import com.lyricpulse.shared.platform.SpectrumFrame
@@ -22,6 +23,7 @@ class VisualizerDspTest {
 
         val config128 = VisualizerConfig(
             style = VisualizerStyle.NCS_RADIAL,
+            reactivityMode = VisualizerReactivityMode.ADAPTIVE_INTENSITY,
             resolutionBands = 128,
             strength = 1.1f,
             bassReactivity = 1.3f,
@@ -32,6 +34,7 @@ class VisualizerDspTest {
         assertEquals(128, processed.bands.size)
         assertEquals(128, processed.peaks.size)
         assertTrue(processed.bassEnergy > processed.trebleEnergy)
+        assertTrue(processed.overallIntensity > 0.1f)
         assertEquals(AudioCaptureMode.INTERNAL_PLAYBACK, processed.captureMode)
     }
 }

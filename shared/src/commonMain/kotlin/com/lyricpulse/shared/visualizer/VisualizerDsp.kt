@@ -4,6 +4,7 @@ import com.lyricpulse.shared.model.VisualizerConfig
 import com.lyricpulse.shared.platform.AudioCaptureMode
 import com.lyricpulse.shared.platform.SpectrumFrame
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 data class ProcessedSpectrum(
     val bands: FloatArray = FloatArray(64),
@@ -12,6 +13,7 @@ data class ProcessedSpectrum(
     val midEnergy: Float = 0f,
     val trebleEnergy: Float = 0f,
     val beatPulse: Float = 0f,
+    val overallIntensity: Float = 0f,
     val captureMode: AudioCaptureMode = AudioCaptureMode.CADENCE_FALLBACK
 ) {
     override fun equals(other: Any?): Boolean {
@@ -23,6 +25,7 @@ data class ProcessedSpectrum(
             midEnergy == other.midEnergy &&
             trebleEnergy == other.trebleEnergy &&
             beatPulse == other.beatPulse &&
+            overallIntensity == other.overallIntensity &&
             captureMode == other.captureMode
     }
 
@@ -33,6 +36,7 @@ data class ProcessedSpectrum(
         result = 31 * result + midEnergy.hashCode()
         result = 31 * result + trebleEnergy.hashCode()
         result = 31 * result + beatPulse.hashCode()
+        result = 31 * result + overallIntensity.hashCode()
         result = 31 * result + captureMode.hashCode()
         return result
     }
@@ -42,6 +46,7 @@ class VisualizerDspProcessor {
     private var smoothedBands: FloatArray = FloatArray(64)
     private var peakCaps: FloatArray = FloatArray(64)
     private var smoothedBeat: Float = 0f
+    private var smoothedIntensity: Float = 0f
 
     fun process(frame: SpectrumFrame, config: VisualizerConfig): ProcessedSpectrum {
         val targetCount = config.resolutionBands.coerceIn(16, 256)
@@ -55,6 +60,7 @@ class VisualizerDspProcessor {
         val strength = config.strength.coerceIn(0.2f, 3.0f)
         val bassBoost = config.bassReactivity.coerceIn(0.5f, 2.5f)
 
+        var sumSquares = 0f
         for (i in 0 until targetCount) {
             val normPos = i.toFloat() / targetCount.coerceAtLeast(1)
             val freqWeight = if (normPos < 0.25f) {
@@ -71,12 +77,14 @@ class VisualizerDspProcessor {
             } else {
                 prev + (boosted - prev) * alpha
             }
-            smoothedBands[i] = nextVal.coerceIn(0f, 1f)
+            val clamped = nextVal.coerceIn(0f, 1f)
+            smoothedBands[i] = clamped
+            sumSquares += clamped * clamped
 
-            peakCaps[i] = if (smoothedBands[i] >= peakCaps[i]) {
-                smoothedBands[i]
+            peakCaps[i] = if (clamped >= peakCaps[i]) {
+                clamped
             } else {
-                (peakCaps[i] - 0.014f).coerceAtLeast(smoothedBands[i])
+                (peakCaps[i] - 0.014f).coerceAtLeast(clamped)
             }
         }
 
@@ -85,9 +93,14 @@ class VisualizerDspProcessor {
         val bassAvg = smoothedBands.take(bassSlice).average().toFloat()
         val midAvg = smoothedBands.drop(bassSlice).take(midSlice).average().toFloat()
         val trebleAvg = smoothedBands.takeLast((targetCount / 4).coerceAtLeast(1)).average().toFloat()
+        val rmsEnergy = sqrt(sumSquares / targetCount.coerceAtLeast(1))
 
         val rawBeat = ((bassAvg * bassBoost) + frame.beatPulse * 0.35f).coerceIn(0f, 1f)
-        smoothedBeat = smoothedBeat + (rawBeat - smoothedBeat) * 0.32f
+        smoothedBeat = smoothedBeat + (rawBeat - smoothedBeat) * 0.36f
+
+        val rawIntensity = (rmsEnergy * 0.50f + bassAvg * 0.35f + frame.beatPulse * 0.30f).coerceIn(0f, 1f)
+        val intensityAlpha = if (rawIntensity > smoothedIntensity) 0.44f else 0.20f
+        smoothedIntensity = (smoothedIntensity + (rawIntensity - smoothedIntensity) * intensityAlpha).coerceIn(0f, 1f)
 
         return ProcessedSpectrum(
             bands = smoothedBands.copyOf(),
@@ -96,6 +109,7 @@ class VisualizerDspProcessor {
             midEnergy = midAvg,
             trebleEnergy = trebleAvg,
             beatPulse = smoothedBeat.coerceIn(0f, 1f),
+            overallIntensity = smoothedIntensity,
             captureMode = frame.captureMode
         )
     }

@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyricpulse.shared.data.LyricsRepository
+import com.lyricpulse.shared.data.PersistedStageState
+import com.lyricpulse.shared.data.StagePreferencesStore
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.StageDisplayMode
 import com.lyricpulse.shared.model.StagePreferences
@@ -69,6 +71,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun LyricPulseStageScreen(
     lyricsRepository: LyricsRepository = remember { LyricsRepository() },
+    preferencesStore: StagePreferencesStore? = null,
     nowPlayingProvider: NowPlayingProvider? = null,
     audioSpectrumProvider: AudioSpectrumCaptureProvider? = null,
     displayController: PlatformDisplayController? = null,
@@ -80,7 +83,12 @@ fun LyricPulseStageScreen(
     val clockEngine = remember { SyncClockEngine() }
     val dspProcessor = remember { VisualizerDspProcessor() }
 
-    var preferences by remember { mutableStateOf(StagePreferences()) }
+    val initialPersistedState = remember(preferencesStore) {
+        preferencesStore?.loadStateSync() ?: PersistedStageState()
+    }
+    var lastPersistedState by remember(preferencesStore) { mutableStateOf(initialPersistedState) }
+
+    var preferences by remember(preferencesStore) { mutableStateOf(initialPersistedState.preferences) }
     var currentTrack by remember { mutableStateOf<LyricTrack?>(null) }
     var savedLibrary by remember { mutableStateOf<List<LyricTrack>>(emptyList()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -89,7 +97,10 @@ fun LyricPulseStageScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var repositioningVisualizer by remember { mutableStateOf(false) }
     var lastInteractionPulse by remember { mutableLongStateOf(1L) }
-    var borderOverlayEnabled by remember { mutableStateOf(false) }
+    var borderOverlayEnabled by remember(preferencesStore) { mutableStateOf(initialPersistedState.borderOverlayEnabled) }
+    var customAodEnabled by remember(preferencesStore) {
+        mutableStateOf(initialPersistedState.customAodEnabled || platformBridge.isCustomAodEnabled())
+    }
 
     var localPlayback by remember { mutableStateOf(PlaybackState()) }
     val externalPlayback by (nowPlayingProvider?.playbackState ?: remember { MutableStateFlow(PlaybackState()) }).collectAsState()
@@ -112,6 +123,18 @@ fun LyricPulseStageScreen(
 
     LaunchedEffect(Unit) {
         savedLibrary = lyricsRepository.getSavedLibrary()
+    }
+
+    LaunchedEffect(preferences, borderOverlayEnabled, customAodEnabled) {
+        val nextState = PersistedStageState(
+            preferences = preferences,
+            borderOverlayEnabled = borderOverlayEnabled,
+            customAodEnabled = customAodEnabled
+        )
+        if (nextState != lastPersistedState) {
+            lastPersistedState = nextState
+            preferencesStore?.saveState(nextState)
+        }
     }
 
     LaunchedEffect(effectivePreferences.visualizerConfig.resolutionBands) {
@@ -479,6 +502,7 @@ fun LyricPulseStageScreen(
                 savedLibrary = savedLibrary,
                 displayMode = effectiveDisplayMode,
                 borderOverlayEnabled = borderOverlayEnabled,
+                customAodEnabled = customAodEnabled,
                 platformBridge = platformBridge,
                 onUpdatePreferences = { preferences = it },
                 onSearchAndLoad = { title, artist ->
@@ -548,6 +572,10 @@ fun LyricPulseStageScreen(
                 },
                 onResetSettings = {
                     preferences = StagePreferences()
+                    borderOverlayEnabled = false
+                    customAodEnabled = false
+                    displayController?.setBorderOverlayEnabled(false)
+                    platformBridge.onToggleCustomAod?.invoke(false)
                     clockEngine.setOffset(preferences.defaultLyricOffsetMs)
                     currentTrack = currentTrack?.copy(offsetMs = preferences.defaultLyricOffsetMs)
                     statusMessage = "Settings reset to defaults (+100ms)"
@@ -588,6 +616,10 @@ fun LyricPulseStageScreen(
                 onSetBorderOverlay = { enabled ->
                     borderOverlayEnabled = enabled
                     displayController?.setBorderOverlayEnabled(enabled)
+                },
+                onSetCustomAod = { enabled ->
+                    customAodEnabled = enabled
+                    platformBridge.onToggleCustomAod?.invoke(enabled)
                 },
                 onClose = {
                     settingsOpen = false

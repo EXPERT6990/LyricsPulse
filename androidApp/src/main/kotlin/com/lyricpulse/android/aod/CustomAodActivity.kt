@@ -1,5 +1,6 @@
 package com.lyricpulse.android.aod
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -16,6 +17,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.lyricpulse.android.audio.AndroidAudioHub
 import com.lyricpulse.android.data.AndroidPersistence
 import com.lyricpulse.android.media.AndroidNowPlayingHub
+import com.lyricpulse.android.overlay.BorderOverlayService
 import com.lyricpulse.shared.data.LyricsRepository
 import com.lyricpulse.shared.ui.LyricPulseStageScreen
 
@@ -42,6 +44,9 @@ class CustomAodActivity : ComponentActivity() {
             val repository = remember {
                 LyricsRepository(cacheStore = AndroidPersistence.createTrackStore(applicationContext))
             }
+            val preferencesStore = remember {
+                AndroidPersistence.createPreferencesStore(applicationContext)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -53,11 +58,34 @@ class CustomAodActivity : ComponentActivity() {
             ) {
                 LyricPulseStageScreen(
                     lyricsRepository = repository,
+                    preferencesStore = preferencesStore,
                     nowPlayingProvider = AndroidNowPlayingHub,
                     audioSpectrumProvider = AndroidAudioHub,
                     forceAodMode = true
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (BorderOverlayService.isRunning) {
+            startService(
+                Intent(this, BorderOverlayService::class.java).apply {
+                    action = BorderOverlayService.ACTION_APP_FOREGROUND
+                }
+            )
+        }
+    }
+
+    override fun onPause() {
+        if (BorderOverlayService.isRunning) {
+            startService(
+                Intent(this, BorderOverlayService::class.java).apply {
+                    action = BorderOverlayService.ACTION_APP_BACKGROUND
+                }
+            )
+        }
+        super.onPause()
     }
 }

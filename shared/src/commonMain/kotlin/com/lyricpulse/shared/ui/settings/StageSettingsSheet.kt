@@ -48,6 +48,7 @@ import com.lyricpulse.shared.model.LyricVisualStyle
 import com.lyricpulse.shared.model.StageDisplayMode
 import com.lyricpulse.shared.model.StagePreferences
 import com.lyricpulse.shared.model.TargetFps
+import com.lyricpulse.shared.model.VisualizerReactivityMode
 import com.lyricpulse.shared.model.VisualizerStyle
 import com.lyricpulse.shared.platform.DisplayWindowMode
 import com.lyricpulse.shared.platform.PlatformCapabilitiesBridge
@@ -64,6 +65,7 @@ fun StageSettingsOverlay(
     savedLibrary: List<LyricTrack>,
     displayMode: DisplayWindowMode,
     borderOverlayEnabled: Boolean,
+    customAodEnabled: Boolean,
     platformBridge: PlatformCapabilitiesBridge = PlatformCapabilitiesBridge(),
     onUpdatePreferences: (StagePreferences) -> Unit,
     onSearchAndLoad: (title: String, artist: String) -> Unit,
@@ -77,12 +79,13 @@ fun StageSettingsOverlay(
     onSaveCurrentTrack: () -> Unit,
     onSetDisplayWindowMode: (DisplayWindowMode) -> Unit,
     onSetBorderOverlay: (Boolean) -> Unit,
+    onSetCustomAod: (Boolean) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var searchTitle by remember { mutableStateOf(currentTrack?.title.orEmpty()) }
-    var searchArtist by remember { mutableStateOf(currentTrack?.artist.orEmpty()) }
-    var customBgUri by remember { mutableStateOf(preferences.customBackgroundUri.orEmpty()) }
+    var searchTitle by remember(currentTrack?.id) { mutableStateOf(currentTrack?.title.orEmpty()) }
+    var searchArtist by remember(currentTrack?.id) { mutableStateOf(currentTrack?.artist.orEmpty()) }
+    var customBgUri by remember(preferences.customBackgroundUri) { mutableStateOf(preferences.customBackgroundUri.orEmpty()) }
     var rawImportText by remember { mutableStateOf("") }
 
     Box(
@@ -244,6 +247,22 @@ fun StageSettingsOverlay(
                 onSelect = {
                     onUpdatePreferences(
                         preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(style = it))
+                    )
+                }
+            )
+
+            Text("Audio Reactivity Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
+            SegmentedOptionRow(
+                options = listOf(
+                    VisualizerReactivityMode.ADAPTIVE_INTENSITY to "Adaptive (Beat)",
+                    VisualizerReactivityMode.FREQUENCY to "Frequency",
+                    VisualizerReactivityMode.HYBRID to "Audio Hybrid"
+                ),
+                selected = preferences.visualizerConfig.reactivityMode,
+                theme = theme,
+                onSelect = {
+                    onUpdatePreferences(
+                        preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(reactivityMode = it))
                     )
                 }
             )
@@ -410,7 +429,14 @@ fun StageSettingsOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Fluid Edge Border Overlay", color = theme.lyricActiveColor, fontSize = 14.sp)
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Border Overlay (Other Apps)", color = theme.lyricActiveColor, fontSize = 14.sp)
+                    Text(
+                        text = "Shows fluid border when LyricPulse is minimized/closed",
+                        color = theme.lyricInactiveColor,
+                        fontSize = 11.sp
+                    )
+                }
                 Switch(
                     checked = borderOverlayEnabled,
                     onCheckedChange = { enabled ->
@@ -423,7 +449,6 @@ fun StageSettingsOverlay(
                 )
             }
             if (platformBridge.onToggleCustomAod != null) {
-                var aodEnabled by remember { mutableStateOf(platformBridge.isCustomAodEnabled()) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -431,11 +456,8 @@ fun StageSettingsOverlay(
                 ) {
                     Text("Launch AOD on Screen Off", color = theme.lyricActiveColor, fontSize = 14.sp)
                     Switch(
-                        checked = aodEnabled,
-                        onCheckedChange = { enabled ->
-                            aodEnabled = enabled
-                            platformBridge.onToggleCustomAod.invoke(enabled)
-                        }
+                        checked = customAodEnabled,
+                        onCheckedChange = onSetCustomAod
                     )
                 }
             }
