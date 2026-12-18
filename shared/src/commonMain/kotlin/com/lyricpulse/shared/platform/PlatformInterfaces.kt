@@ -78,6 +78,16 @@ interface PlatformDisplayController {
     fun setKeepScreenOn(enabled: Boolean)
     fun setDisplayMode(mode: DisplayWindowMode)
     fun setBorderOverlayEnabled(enabled: Boolean)
+    fun updateOverlayPreferences(
+        themeId: String,
+        strength: Float,
+        bassReactivity: Float,
+        smoothing: Float,
+        glowIntensity: Float,
+        resolutionBands: Int,
+        targetFps: Int,
+        adaptiveMode: Boolean
+    ) {}
 }
 
 data class PlatformCapabilitiesBridge(

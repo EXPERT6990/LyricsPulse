@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class MainActivity : ComponentActivity() {
 
     private val displayModeFlow = MutableStateFlow(DisplayWindowMode.BORDERLESS_FULLSCREEN)
+    private var isActivityResumed: Boolean = false
 
     private val displayController = object : PlatformDisplayController {
         override val currentMode: StateFlow<DisplayWindowMode> = displayModeFlow.asStateFlow()
@@ -65,7 +66,7 @@ class MainActivity : ComponentActivity() {
                     openOverlayPermissionSettings()
                     return
                 }
-                BorderOverlayService.setHostAppInForeground(true)
+                BorderOverlayService.setHostAppInForeground(isActivityResumed)
                 val startIntent = Intent(this@MainActivity, BorderOverlayService::class.java).apply {
                     action = BorderOverlayService.ACTION_START
                 }
@@ -77,6 +78,28 @@ class MainActivity : ComponentActivity() {
                 }
                 startService(stopIntent)
             }
+        }
+
+        override fun updateOverlayPreferences(
+            themeId: String,
+            strength: Float,
+            bassReactivity: Float,
+            smoothing: Float,
+            glowIntensity: Float,
+            resolutionBands: Int,
+            targetFps: Int,
+            adaptiveMode: Boolean
+        ) {
+            BorderOverlayService.updateConfig(
+                themeId = themeId,
+                strength = strength,
+                bassReactivity = bassReactivity,
+                smoothing = smoothing,
+                glowIntensity = glowIntensity,
+                resolutionBands = resolutionBands,
+                targetFps = targetFps,
+                adaptiveMode = adaptiveMode
+            )
         }
     }
 
@@ -185,17 +208,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         AndroidNowPlayingHub.startListening()
         applySystemBarMode(displayModeFlow.value)
         BorderOverlayService.setHostAppInForeground(true)
     }
 
     override fun onPause() {
+        isActivityResumed = false
         BorderOverlayService.setHostAppInForeground(false)
         super.onPause()
     }
 
     override fun onDestroy() {
+        isActivityResumed = false
         BorderOverlayService.setHostAppInForeground(false)
         super.onDestroy()
     }

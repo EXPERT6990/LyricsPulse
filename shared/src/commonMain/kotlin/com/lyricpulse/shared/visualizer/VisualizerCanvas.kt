@@ -6,13 +6,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -504,9 +502,14 @@ private fun DrawScope.drawFluidEdgeBloom(
     theme: VisualizerTheme,
     timeSec: Float
 ) {
+    val w = size.width
+    val h = size.height
+    if (w <= 0f || h <= 0f) return
+
     val bands = spectrum.bands
     val count = bands.size.coerceAtLeast(16)
     val glowScale = config.glowIntensity.coerceIn(0.35f, 1.6f)
+    val isAdaptive = config.reactivityMode == VisualizerReactivityMode.ADAPTIVE_INTENSITY
 
     val intensityDrive = when (config.reactivityMode) {
         VisualizerReactivityMode.ADAPTIVE_INTENSITY -> (spectrum.overallIntensity * 0.65f + spectrum.beatPulse * 0.55f).coerceIn(0f, 1.25f)
@@ -514,102 +517,153 @@ private fun DrawScope.drawFluidEdgeBloom(
         VisualizerReactivityMode.HYBRID -> (spectrum.overallIntensity * 0.48f + spectrum.beatPulse * 0.45f).coerceIn(0f, 1.2f)
     }
 
-    val baseEdgeThickness = (3.5f * density) + (intensityDrive * 7.5f * density)
-    val waveReach = min(size.width, size.height) * (0.022f + intensityDrive * 0.048f) * glowScale
+    val minDim = min(w, h)
+    val baseThickness = (6.5f * density) + (intensityDrive * 9f * density)
+    val waveReach = minDim * (0.028f + intensityDrive * 0.056f) * glowScale
+    val bloomDepth = (baseThickness + waveReach * 1.15f + 18f * density * glowScale)
+        .coerceAtMost(minDim * 0.24f)
+
+    val palette = theme.accentGradientColors
     val sweepBrush = Brush.sweepGradient(
-        colors = theme.accentGradientColors,
-        center = Offset(size.width / 2f, size.height / 2f)
+        colors = palette,
+        center = Offset(w / 2f, h / 2f)
     )
 
-    val steps = 48
-    val innerWavePath = Path().apply {
-        val c = baseEdgeThickness.coerceIn(2f, min(size.width, size.height) * 0.12f)
+    fun edgeOffsetAt(t: Float, phaseShift: Float, useCos: Boolean): Float {
+        val mag = bands[(t * (count - 1)).toInt().coerceIn(0, count - 1)]
+        val bandFactor = if (isAdaptive) {
+            (0.42f + 0.58f * spectrum.overallIntensity + mag * 0.38f)
+        } else {
+            (0.22f + mag * 0.95f)
+        }
+        val osc = if (useCos) {
+            0.5f + 0.5f * cos(t * 9.5f + timeSec * 2.5f + phaseShift)
+        } else {
+            0.5f + 0.5f * sin(t * 9.5f + timeSec * 2.9f + phaseShift)
+        }
+        val secondary = 0.5f + 0.5f * sin(t * 17f - timeSec * 1.8f + phaseShift * 1.7f)
+        val wave = osc * 0.68f + secondary * 0.32f
+        val taper = sin(t * PI.toFloat()).pow(0.35f)
+        return baseThickness + taper * wave * bandFactor * waveReach
+    }
+
+    val steps = 40
+    val topWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 0f, false) }
+    val rightWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 1.4f, true) }
+    val bottomWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 2.8f, false) }
+    val leftWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 4.1f, true) }
+
+    // 1. Soft inward-fading bloom curtains anchored flush on all 4 physical borders
+    val bloomAlpha = (0.30f + intensityDrive * 0.24f).coerceIn(0.24f, 0.58f)
+    val bloomColor = palette.first()
+    val bloomMid = palette[palette.size / 2]
+
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(bloomColor.copy(alpha = bloomAlpha), bloomMid.copy(alpha = bloomAlpha * 0.32f), Color.Transparent),
+            startY = 0f,
+            endY = bloomDepth
+        ),
+        topLeft = Offset.Zero,
+        size = Size(w, bloomDepth)
+    )
+    drawRect(
+        brush = Brush.verticalGradient(
+            colors = listOf(Color.Transparent, bloomMid.copy(alpha = bloomAlpha * 0.32f), bloomColor.copy(alpha = bloomAlpha)),
+            startY = h - bloomDepth,
+            endY = h
+        ),
+        topLeft = Offset(0f, h - bloomDepth),
+        size = Size(w, bloomDepth)
+    )
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(bloomMid.copy(alpha = bloomAlpha), bloomColor.copy(alpha = bloomAlpha * 0.32f), Color.Transparent),
+            startX = 0f,
+            endX = bloomDepth
+        ),
+        topLeft = Offset.Zero,
+        size = Size(bloomDepth, h)
+    )
+    drawRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(Color.Transparent, bloomColor.copy(alpha = bloomAlpha * 0.32f), bloomMid.copy(alpha = bloomAlpha)),
+            startX = w - bloomDepth,
+            endX = w
+        ),
+        topLeft = Offset(w - bloomDepth, 0f),
+        size = Size(bloomDepth, h)
+    )
+
+    // 2. Four explicit filled fluid polygons anchored flush along y=0, x=w, y=h, x=0 (zero gap, no EvenOdd inversion)
+    val topPoly = Path().apply {
+        moveTo(0f, 0f)
+        lineTo(w, 0f)
+        for (i in steps downTo 0) {
+            lineTo((i.toFloat() / steps) * w, topWave[i])
+        }
+        close()
+    }
+    val rightPoly = Path().apply {
+        moveTo(w, 0f)
+        lineTo(w, h)
+        for (i in steps downTo 0) {
+            lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
+        }
+        close()
+    }
+    val bottomPoly = Path().apply {
+        moveTo(w, h)
+        lineTo(0f, h)
         for (i in 0..steps) {
-            val t = i.toFloat() / steps
-            val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
-            val mag = bands[(t * (count - 1)).toInt().coerceIn(0, count - 1)]
-            val bandFactor = if (config.reactivityMode == VisualizerReactivityMode.ADAPTIVE_INTENSITY) {
-                (0.45f + 0.55f * spectrum.overallIntensity + mag * 0.35f)
-            } else {
-                mag
-            }
-            val ripple = (0.45f + 0.55f * sin(t * 9f + timeSec * 2.8f)) * bandFactor
-            val x = c + t * (size.width - c * 2f)
-            val y = c + cornerTaper * ripple * waveReach
-            if (i == 0) moveTo(x, y) else lineTo(x, y)
+            lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
         }
-        for (i in 1..steps) {
-            val t = i.toFloat() / steps
-            val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
-            val mag = bands[(t * (count - 1)).toInt().coerceIn(0, count - 1)]
-            val bandFactor = if (config.reactivityMode == VisualizerReactivityMode.ADAPTIVE_INTENSITY) {
-                (0.45f + 0.55f * spectrum.overallIntensity + mag * 0.35f)
-            } else {
-                mag
-            }
-            val ripple = (0.45f + 0.55f * cos(t * 9f - timeSec * 2.5f)) * bandFactor
-            val x = size.width - c - cornerTaper * ripple * waveReach
-            val y = c + t * (size.height - c * 2f)
-            lineTo(x, y)
-        }
-        for (i in 1..steps) {
-            val t = i.toFloat() / steps
-            val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
-            val mag = bands[(t * (count - 1)).toInt().coerceIn(0, count - 1)]
-            val bandFactor = if (config.reactivityMode == VisualizerReactivityMode.ADAPTIVE_INTENSITY) {
-                (0.45f + 0.55f * spectrum.overallIntensity + mag * 0.35f)
-            } else {
-                mag
-            }
-            val ripple = (0.45f + 0.55f * sin(t * 9f + timeSec * 3.1f)) * bandFactor
-            val x = (size.width - c) - t * (size.width - c * 2f)
-            val y = size.height - c - cornerTaper * ripple * waveReach
-            lineTo(x, y)
-        }
-        for (i in 1 until steps) {
-            val t = i.toFloat() / steps
-            val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
-            val mag = bands[(t * (count - 1)).toInt().coerceIn(0, count - 1)]
-            val bandFactor = if (config.reactivityMode == VisualizerReactivityMode.ADAPTIVE_INTENSITY) {
-                (0.45f + 0.55f * spectrum.overallIntensity + mag * 0.35f)
-            } else {
-                mag
-            }
-            val ripple = (0.45f + 0.55f * cos(t * 9f + timeSec * 2.2f)) * bandFactor
-            val x = c + cornerTaper * ripple * waveReach
-            val y = (size.height - c) - t * (size.height - c * 2f)
-            lineTo(x, y)
+        close()
+    }
+    val leftPoly = Path().apply {
+        moveTo(0f, h)
+        lineTo(0f, 0f)
+        for (i in 0..steps) {
+            lineTo(leftWave[i], (i.toFloat() / steps) * h)
         }
         close()
     }
 
-    val filledEdgeBand = Path().apply {
-        fillType = PathFillType.EvenOdd
-        addRect(Rect(0f, 0f, size.width, size.height))
-        addPath(innerWavePath)
+    val fillAlpha = (0.72f + intensityDrive * 0.22f).coerceIn(0.65f, 0.94f)
+    drawPath(topPoly, brush = sweepBrush, alpha = fillAlpha)
+    drawPath(rightPoly, brush = sweepBrush, alpha = fillAlpha)
+    drawPath(bottomPoly, brush = sweepBrush, alpha = fillAlpha)
+    drawPath(leftPoly, brush = sweepBrush, alpha = fillAlpha)
+
+    // 3. Continuous inner fluid crest strokes with luminous bloom
+    val crestPath = Path().apply {
+        for (i in 0..steps) {
+            val x = (i.toFloat() / steps) * w
+            val y = topWave[i]
+            if (i == 0) moveTo(x, y) else lineTo(x, y)
+        }
+        for (i in 0..steps) {
+            lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
+        }
+        for (i in steps downTo 0) {
+            lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
+        }
+        for (i in steps downTo 0) {
+            lineTo(leftWave[i], (i.toFloat() / steps) * h)
+        }
+        close()
     }
 
     drawPath(
-        path = innerWavePath,
+        path = crestPath,
         brush = sweepBrush,
-        alpha = (0.16f + intensityDrive * 0.18f).coerceIn(0f, 0.45f),
-        style = Stroke(width = 24f * density * glowScale, join = StrokeJoin.Round)
+        alpha = (0.38f + intensityDrive * 0.26f).coerceIn(0.28f, 0.72f),
+        style = Stroke(width = 10f * density * glowScale, join = StrokeJoin.Round),
+        blendMode = BlendMode.Plus
     )
     drawPath(
-        path = filledEdgeBand,
-        brush = sweepBrush,
-        alpha = (0.62f + intensityDrive * 0.25f).coerceIn(0.45f, 0.90f)
-    )
-    drawPath(
-        path = innerWavePath,
-        brush = sweepBrush,
-        alpha = (0.40f + intensityDrive * 0.24f).coerceIn(0f, 0.72f),
-        style = Stroke(width = 9f * density * glowScale, join = StrokeJoin.Round)
-    )
-    drawPath(
-        path = innerWavePath,
-        brush = sweepBrush,
-        alpha = 0.94f,
-        style = Stroke(width = 2.4f * density, join = StrokeJoin.Round)
+        path = crestPath,
+        color = Color.White.copy(alpha = (0.52f + intensityDrive * 0.28f).coerceIn(0.45f, 0.85f)),
+        style = Stroke(width = 2.0f * density, join = StrokeJoin.Round)
     )
 }

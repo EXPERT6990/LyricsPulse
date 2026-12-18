@@ -339,6 +339,44 @@ fun StageSettingsOverlay(
                             }
                         }
 
+                        if (preferences.visualizerConfig.style == VisualizerStyle.BORDER_PULSE) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .border(1.dp, theme.primaryAccent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SectionHeader("Fluid Edge Options", theme)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Keep Showing Over Other Apps", color = theme.lyricActiveColor, fontSize = 14.sp)
+                                        Text(
+                                            text = "Shows right now in-app, and keeps displaying around screen borders when switching or closing LyricPulse",
+                                            color = theme.lyricInactiveColor,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = borderOverlayEnabled,
+                                        onCheckedChange = { enabled ->
+                                            if (enabled && !platformBridge.hasOverlayPermission() && platformBridge.onRequestOverlayPermission != null) {
+                                                platformBridge.onRequestOverlayPermission.invoke()
+                                            } else {
+                                                onSetBorderOverlay(enabled)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
                         Text("Audio Reactivity Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
                         SegmentedOptionRow(
                             options = listOf(

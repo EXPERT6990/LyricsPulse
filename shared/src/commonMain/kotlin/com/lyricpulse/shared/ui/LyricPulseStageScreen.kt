@@ -126,6 +126,17 @@ fun LyricPulseStageScreen(
     }
 
     LaunchedEffect(preferences, borderOverlayEnabled, customAodEnabled) {
+        val vc = preferences.visualizerConfig
+        displayController?.updateOverlayPreferences(
+            themeId = vc.themeId,
+            strength = vc.strength,
+            bassReactivity = vc.bassReactivity,
+            smoothing = vc.smoothing,
+            glowIntensity = vc.glowIntensity,
+            resolutionBands = vc.resolutionBands,
+            targetFps = preferences.targetFps.fps,
+            adaptiveMode = vc.reactivityMode == com.lyricpulse.shared.model.VisualizerReactivityMode.ADAPTIVE_INTENSITY
+        )
         val nextState = PersistedStageState(
             preferences = preferences,
             borderOverlayEnabled = borderOverlayEnabled,
