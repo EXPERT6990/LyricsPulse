@@ -11,7 +11,8 @@ data class VisualizerTheme(
     val secondaryAccent: Color,
     val glowColor: Color,
     val lyricActiveColor: Color,
-    val lyricInactiveColor: Color
+    val lyricInactiveColor: Color,
+    val accentGradientColors: List<Color> = listOf(primaryAccent, secondaryAccent, glowColor, primaryAccent)
 )
 
 object VisualizerThemes {
@@ -24,7 +25,50 @@ object VisualizerThemes {
         secondaryAccent = Color(0xFF2563EB),
         glowColor = Color(0xFF7DD3FC),
         lyricActiveColor = Color(0xFFF8FAFC),
-        lyricInactiveColor = Color(0xFF7A8BA6)
+        lyricInactiveColor = Color(0xFF7A8BA6),
+        accentGradientColors = listOf(
+            Color(0xFF38BDF8),
+            Color(0xFF2563EB),
+            Color(0xFF7DD3FC),
+            Color(0xFF38BDF8)
+        )
+    )
+
+    val NcsEmeraldGlow = VisualizerTheme(
+        id = "emerald_aurora",
+        displayName = "NCS Emerald Neon",
+        canvasBackground = Color(0xFF050C0B),
+        surfaceColor = Color(0xFF0E1D1A),
+        primaryAccent = Color(0xFF22C55E),
+        secondaryAccent = Color(0xFF10B981),
+        glowColor = Color(0xFF86EFAC),
+        lyricActiveColor = Color(0xFFF0FDF4),
+        lyricInactiveColor = Color(0xFF6E8E85),
+        accentGradientColors = listOf(
+            Color(0xFF22C55E),
+            Color(0xFF10B981),
+            Color(0xFF86EFAC),
+            Color(0xFF22C55E)
+        )
+    )
+
+    val GoogleRainbow = VisualizerTheme(
+        id = "google_rainbow",
+        displayName = "Google Rainbow",
+        canvasBackground = Color(0xFF080A0F),
+        surfaceColor = Color(0xFF141821),
+        primaryAccent = Color(0xFF4285F4),
+        secondaryAccent = Color(0xFFEA4335),
+        glowColor = Color(0xFFFBBC05),
+        lyricActiveColor = Color(0xFFFFFFFF),
+        lyricInactiveColor = Color(0xFF8E95A5),
+        accentGradientColors = listOf(
+            Color(0xFF4285F4), // Blue
+            Color(0xFFEA4335), // Red
+            Color(0xFFFBBC05), // Yellow
+            Color(0xFF34A853), // Green
+            Color(0xFF4285F4)
+        )
     )
 
     val NocturnalAmber = VisualizerTheme(
@@ -51,18 +95,6 @@ object VisualizerThemes {
         lyricInactiveColor = Color(0xFF967A82)
     )
 
-    val EmeraldAurora = VisualizerTheme(
-        id = "emerald_aurora",
-        displayName = "Emerald Aurora",
-        canvasBackground = Color(0xFF050C0B),
-        surfaceColor = Color(0xFF0E1D1A),
-        primaryAccent = Color(0xFF10B981),
-        secondaryAccent = Color(0xFF06B6D4),
-        glowColor = Color(0xFF6EE7B7),
-        lyricActiveColor = Color(0xFFF0FDF4),
-        lyricInactiveColor = Color(0xFF6E8E85)
-    )
-
     val OledMonochrome = VisualizerTheme(
         id = "oled_monochrome",
         displayName = "Pure OLED Monochrome",
@@ -77,9 +109,10 @@ object VisualizerThemes {
 
     val all: List<VisualizerTheme> = listOf(
         NcsElectricCyan,
+        NcsEmeraldGlow,
+        GoogleRainbow,
         NocturnalAmber,
         CrimsonPulse,
-        EmeraldAurora,
         OledMonochrome
     )
 

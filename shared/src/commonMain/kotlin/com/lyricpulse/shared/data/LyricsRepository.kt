@@ -82,12 +82,16 @@ class LyricsRepository(
         title: String,
         artist: String,
         album: String? = null,
-        durationMs: Long = 0L
+        durationMs: Long = 0L,
+        forceRefresh: Boolean = false,
+        defaultOffsetMs: Long = 100L
     ): Result<LyricTrack> = runCatching {
         val cacheKey = buildTrackKey(title, artist)
-        cacheStore.getSavedTrack(cacheKey)?.let { cached ->
+        val cached = cacheStore.getSavedTrack(cacheKey)
+        if (!forceRefresh && cached != null) {
             return@runCatching cached
         }
+        val preservedOffset = cached?.offsetMs ?: defaultOffsetMs
 
         val artworkUrl = fetchArtworkUrl(title, artist)
 
@@ -106,6 +110,7 @@ class LyricsRepository(
                     rawFormat = LyricFormat.TTML,
                     rawContent = ttmlPayload,
                     lines = parsedTtml.lines,
+                    offsetMs = preservedOffset,
                     artworkUrl = artworkUrl,
                     sourceProvider = "betterlyrics"
                 )
@@ -117,7 +122,7 @@ class LyricsRepository(
             ?: searchLrclib(title, artist).firstOrNull()
 
         if (lrcRecord != null) {
-            return@runCatching mapLrclibDtoToTrack(cacheKey, lrcRecord, artworkUrl, durationMs)
+            return@runCatching mapLrclibDtoToTrack(cacheKey, lrcRecord, artworkUrl, durationMs, preservedOffset)
         }
 
         error("No synchronized or plain lyrics found for \"$title\" by $artist.")
@@ -263,7 +268,8 @@ class LyricsRepository(
         cacheKey: String,
         dto: LrclibTrackDto,
         artworkUrl: String?,
-        fallbackDurationMs: Long
+        fallbackDurationMs: Long,
+        defaultOffsetMs: Long = 100L
     ): LyricTrack {
         val duration = ((dto.duration ?: 0.0) * 1_000.0).toLong().takeIf { it > 0L } ?: fallbackDurationMs
         if (dto.instrumental) {
@@ -275,6 +281,7 @@ class LyricsRepository(
                 durationMs = duration,
                 syncType = LyricSyncType.INSTRUMENTAL,
                 rawFormat = LyricFormat.PLAIN,
+                offsetMs = defaultOffsetMs,
                 artworkUrl = artworkUrl,
                 sourceProvider = "lrclib"
             )
@@ -293,7 +300,7 @@ class LyricsRepository(
                 rawFormat = parsed.format,
                 rawContent = synced,
                 lines = parsed.lines,
-                offsetMs = parsed.offsetMs,
+                offsetMs = if (parsed.offsetMs != 0L) parsed.offsetMs else defaultOffsetMs,
                 artworkUrl = artworkUrl,
                 sourceProvider = "lrclib"
             )

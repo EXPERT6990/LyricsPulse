@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -42,6 +46,7 @@ import com.lyricpulse.shared.data.LyricsRepository
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.StageDisplayMode
 import com.lyricpulse.shared.model.StagePreferences
+import com.lyricpulse.shared.platform.AudioCaptureMode
 import com.lyricpulse.shared.platform.AudioSpectrumCaptureProvider
 import com.lyricpulse.shared.platform.DisplayWindowMode
 import com.lyricpulse.shared.platform.NowPlayingProvider
@@ -59,7 +64,6 @@ import com.lyricpulse.shared.visualizer.VisualizerCanvas
 import com.lyricpulse.shared.visualizer.VisualizerDspProcessor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 @Composable
@@ -83,10 +87,10 @@ fun LyricPulseStageScreen(
 
     var controlsVisible by remember { mutableStateOf(true) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var repositioningVisualizer by remember { mutableStateOf(false) }
     var lastInteractionPulse by remember { mutableLongStateOf(1L) }
     var borderOverlayEnabled by remember { mutableStateOf(false) }
 
-    // Manual/demo playback state when no external OS player is active
     var localPlayback by remember { mutableStateOf(PlaybackState()) }
     val externalPlayback by (nowPlayingProvider?.playbackState ?: remember { MutableStateFlow(PlaybackState()) }).collectAsState()
     val activePlayback = if (externalPlayback.hasActiveTrack) externalPlayback else localPlayback
@@ -100,27 +104,26 @@ fun LyricPulseStageScreen(
     }
     val isAodMode = effectiveDisplayMode == DisplayWindowMode.ALWAYS_ON_DISPLAY
 
+    val effectivePreferences = preferences.resolveForStage(isAodMode)
     val externalSpectrum by (audioSpectrumProvider?.spectrumFlow ?: remember { MutableStateFlow(SpectrumFrame()) }).collectAsState()
     val syncSnapshot by clockEngine.snapshot.collectAsState()
 
-    val theme = VisualizerThemes.byId(preferences.visualizerConfig.themeId)
+    val theme = VisualizerThemes.byId(effectivePreferences.visualizerConfig.themeId)
 
     LaunchedEffect(Unit) {
         savedLibrary = lyricsRepository.getSavedLibrary()
     }
 
-    LaunchedEffect(preferences.visualizerConfig.resolutionBands) {
-        audioSpectrumProvider?.startCapture(preferences.visualizerConfig.resolutionBands)
+    LaunchedEffect(effectivePreferences.visualizerConfig.resolutionBands) {
+        audioSpectrumProvider?.startCapture(effectivePreferences.visualizerConfig.resolutionBands)
     }
 
-    // Keep-screen-on propagation
     LaunchedEffect(preferences.keepScreenOn) {
         displayController?.setKeepScreenOn(preferences.keepScreenOn)
     }
 
-    // Start sync clock loop tuned to 45 / 60 / 90 / 120 FPS
-    LaunchedEffect(preferences.targetFps) {
-        clockEngine.setTargetFps(preferences.targetFps)
+    LaunchedEffect(effectivePreferences.targetFps) {
+        clockEngine.setTargetFps(effectivePreferences.targetFps)
         clockEngine.startLoop(scope)
     }
 
@@ -128,33 +131,48 @@ fun LyricPulseStageScreen(
         clockEngine.updatePlayback(activePlayback)
     }
 
-    // Auto-resolve lyrics when external Now Playing track changes
-    LaunchedEffect(externalPlayback.title, externalPlayback.artist) {
-        if (externalPlayback.hasActiveTrack) {
-            lyricsRepository.resolveLyrics(
-                title = externalPlayback.title,
-                artist = externalPlayback.artist,
-                album = externalPlayback.album,
-                durationMs = externalPlayback.durationMs
-            ).onSuccess { resolved ->
-                currentTrack = resolved
-                clockEngine.updateTrack(resolved)
-                statusMessage = null
-            }.onFailure { err ->
-                statusMessage = err.message
-            }
+    suspend fun fetchAndApplyLyrics(
+        title: String,
+        artist: String,
+        album: String?,
+        durationMs: Long,
+        forceRefresh: Boolean
+    ) {
+        lyricsRepository.resolveLyrics(
+            title = title,
+            artist = artist,
+            album = album,
+            durationMs = durationMs,
+            forceRefresh = forceRefresh,
+            defaultOffsetMs = preferences.defaultLyricOffsetMs
+        ).onSuccess { resolved ->
+            currentTrack = resolved
+            clockEngine.updateTrack(resolved)
+            statusMessage = null
+        }.onFailure { err ->
+            statusMessage = err.message
         }
     }
 
-    // Auto-hide tap-to-reveal controls after inactivity
-    LaunchedEffect(lastInteractionPulse, settingsOpen, preferences.controlsAutoHideMs) {
-        if (!settingsOpen && controlsVisible) {
+    LaunchedEffect(externalPlayback.title, externalPlayback.artist) {
+        if (externalPlayback.hasActiveTrack) {
+            fetchAndApplyLyrics(
+                title = externalPlayback.title,
+                artist = externalPlayback.artist,
+                album = externalPlayback.album,
+                durationMs = externalPlayback.durationMs,
+                forceRefresh = false
+            )
+        }
+    }
+
+    LaunchedEffect(lastInteractionPulse, settingsOpen, repositioningVisualizer, preferences.controlsAutoHideMs) {
+        if (!settingsOpen && !repositioningVisualizer && controlsVisible) {
             delay(preferences.controlsAutoHideMs)
             controlsVisible = false
         }
     }
 
-    // Subtle pixel-shift burn-in guard during AOD mode
     var aodShiftX by remember { mutableStateOf(0) }
     var aodShiftY by remember { mutableStateOf(0) }
     LaunchedEffect(isAodMode) {
@@ -172,17 +190,16 @@ fun LyricPulseStageScreen(
         }
     }
 
-    // Combine real audio capture (when active) with timeline cadence fallback
-    val rawSpectrum = if (externalSpectrum.captureMode != com.lyricpulse.shared.platform.AudioCaptureMode.CADENCE_FALLBACK) {
+    val rawSpectrum = if (externalSpectrum.captureMode != AudioCaptureMode.CADENCE_FALLBACK) {
         externalSpectrum
     } else {
         clockEngine.synthesizeCadenceSpectrum(
             snapshot = syncSnapshot,
-            bandCount = preferences.visualizerConfig.resolutionBands,
+            bandCount = effectivePreferences.visualizerConfig.resolutionBands,
             isPlaying = activePlayback.isPlaying
         )
     }
-    val processedSpectrum = dspProcessor.process(rawSpectrum, preferences.visualizerConfig)
+    val processedSpectrum = dspProcessor.process(rawSpectrum, effectivePreferences.visualizerConfig)
     val timeSec = syncSnapshot.effectivePositionMs / 1000f
 
     fun revealControls() {
@@ -206,7 +223,7 @@ fun LyricPulseStageScreen(
             artist = "LyricPulse Demo",
             rawText = demoLrc,
             durationMs = 24_000L
-        )
+        ).copy(offsetMs = preferences.defaultLyricOffsetMs)
         currentTrack = demoTrack
         clockEngine.updateTrack(demoTrack)
         localPlayback = PlaybackState(
@@ -215,7 +232,7 @@ fun LyricPulseStageScreen(
             durationMs = 24_000L,
             positionMs = 0L,
             isPlaying = true,
-            updatedAtMonotonicMs = SyncClockEngine.defaultMonotonicMsProvider().invoke(),
+            updatedAtMonotonicMs = SyncClockEngine.currentMonotonicMs(),
             sourceApp = "demo"
         )
         statusMessage = null
@@ -224,15 +241,34 @@ fun LyricPulseStageScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { revealControls() }
+            .then(
+                if (repositioningVisualizer) {
+                    Modifier.pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            val vc = preferences.visualizerConfig
+                            preferences = preferences.copy(
+                                visualizerConfig = vc.copy(
+                                    centerX = (vc.centerX + pan.x / w).coerceIn(0.15f, 0.85f),
+                                    centerY = (vc.centerY + pan.y / h).coerceIn(0.15f, 0.85f),
+                                    scale = (vc.scale * zoom).coerceIn(0.45f, 1.85f)
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { revealControls() }
+                    )
+                }
             )
     ) {
-        // 1. Background layer (Liquid Crystal shader / Artwork blur / Custom GIF / OLED black)
+        // 1. Background layer
         StageBackgroundLayer(
-            preferences = preferences,
+            preferences = effectivePreferences,
             theme = theme,
             artworkUrl = currentTrack?.artworkUrl,
             timeSec = timeSec,
@@ -240,35 +276,39 @@ fun LyricPulseStageScreen(
             isAodMode = isAodMode
         )
 
-        // 2. Stage content (with AOD pixel-shift offset)
+        // 2. Stage content
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .offset { IntOffset(aodShiftX, aodShiftY) }
         ) {
-            if (preferences.displayMode != StageDisplayMode.LYRICS_ONLY) {
+            if (effectivePreferences.displayMode != StageDisplayMode.LYRICS_ONLY) {
                 VisualizerCanvas(
                     spectrum = processedSpectrum,
-                    config = preferences.visualizerConfig,
+                    config = effectivePreferences.visualizerConfig,
                     theme = theme,
                     timeSec = timeSec
                 )
             }
 
-            if (preferences.displayMode != StageDisplayMode.VISUALIZER_ONLY) {
+            if (effectivePreferences.displayMode != StageDisplayMode.VISUALIZER_ONLY) {
                 LyricStageView(
                     track = currentTrack,
                     snapshot = syncSnapshot,
-                    lyricStyle = preferences.lyricStyle,
+                    lyricStyle = effectivePreferences.lyricStyle,
+                    lyricFocusMode = effectivePreferences.lyricFocusMode,
+                    visualizerConfig = effectivePreferences.visualizerConfig,
                     theme = theme,
                     bassEnergy = processedSpectrum.bassEnergy,
                     isAodMode = isAodMode,
                     onSelectLine = { line ->
                         revealControls()
-                        if (!externalPlayback.hasActiveTrack) {
+                        if (externalPlayback.hasActiveTrack) {
+                            nowPlayingProvider?.seekTo(line.startTimeMs)
+                        } else {
                             localPlayback = localPlayback.copy(
                                 positionMs = line.startTimeMs,
-                                updatedAtMonotonicMs = SyncClockEngine.defaultMonotonicMsProvider().invoke()
+                                updatedAtMonotonicMs = SyncClockEngine.currentMonotonicMs()
                             )
                         }
                     }
@@ -276,15 +316,45 @@ fun LyricPulseStageScreen(
             }
         }
 
+        // Interactive reposition banner when dragging/pinching the round visualizer
+        if (repositioningVisualizer) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 28.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(theme.surfaceColor.copy(alpha = 0.88f))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Drag to move · Pinch to resize",
+                    color = theme.lyricActiveColor,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Button(
+                    onClick = {
+                        repositioningVisualizer = false
+                        revealControls()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                ) {
+                    Text("Done", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
         // 3. Tap-to-reveal auto-hiding Settings trigger & bottom transport/nudge dock
         AnimatedVisibility(
-            visible = controlsVisible && !settingsOpen,
+            visible = controlsVisible && !settingsOpen && !repositioningVisualizer,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize().padding(20.dp)) {
-                // Top-left track metadata (clean unboxed text) + Top-right auto-hiding Settings icon
                 Row(
                     modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -300,7 +370,7 @@ fun LyricPulseStageScreen(
                                 maxLines = 1
                             )
                             Text(
-                                text = "${currentTrack!!.artist} · ${preferences.targetFps.fps} FPS · ${syncSnapshot.offsetMs}ms",
+                                text = "${currentTrack!!.artist} · ${effectivePreferences.targetFps.fps} FPS · +${syncSnapshot.offsetMs}ms",
                                 color = theme.lyricInactiveColor,
                                 fontSize = 12.sp,
                                 maxLines = 1
@@ -323,7 +393,7 @@ fun LyricPulseStageScreen(
                             .size(46.dp)
                             .clip(CircleShape)
                             .background(theme.surfaceColor.copy(alpha = 0.72f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
                     ) {
                         Icon(
                             imageVector = StageIcons.Settings,
@@ -333,13 +403,13 @@ fun LyricPulseStageScreen(
                     }
                 }
 
-                // Bottom quick nudge + play/pause floating control dock
+                // Bottom quick nudge + working Play/Pause floating dock
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .clip(RoundedCornerShape(20.dp))
                         .background(theme.surfaceColor.copy(alpha = 0.78f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(20.dp))
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -356,13 +426,15 @@ fun LyricPulseStageScreen(
                     IconButton(
                         onClick = {
                             revealControls()
-                            if (currentTrack == null) {
+                            if (externalPlayback.hasActiveTrack) {
+                                nowPlayingProvider?.togglePlayPause()
+                            } else if (currentTrack == null) {
                                 loadDemoSession()
-                            } else if (!externalPlayback.hasActiveTrack) {
-                                val nowMs = SyncClockEngine.defaultMonotonicMsProvider().invoke()
+                            } else {
+                                val nowMs = SyncClockEngine.currentMonotonicMs()
                                 localPlayback = if (localPlayback.isPlaying) {
                                     localPlayback.copy(
-                                        positionMs = syncSnapshot.effectivePositionMs - syncSnapshot.offsetMs,
+                                        positionMs = (syncSnapshot.effectivePositionMs - syncSnapshot.offsetMs).coerceAtLeast(0L),
                                         isPlaying = false,
                                         updatedAtMonotonicMs = nowMs
                                     )
@@ -411,56 +483,93 @@ fun LyricPulseStageScreen(
                 onUpdatePreferences = { preferences = it },
                 onSearchAndLoad = { title, artist ->
                     scope.launch {
-                        lyricsRepository.resolveLyrics(title = title, artist = artist)
-                            .onSuccess { resolved ->
-                                currentTrack = resolved
-                                clockEngine.updateTrack(resolved)
+                        fetchAndApplyLyrics(
+                            title = title,
+                            artist = artist,
+                            album = null,
+                            durationMs = 0L,
+                            forceRefresh = true
+                        )
+                        currentTrack?.let { resolved ->
+                            if (!externalPlayback.hasActiveTrack) {
                                 localPlayback = PlaybackState(
                                     title = resolved.title,
                                     artist = resolved.artist,
                                     durationMs = resolved.durationMs,
                                     positionMs = 0L,
                                     isPlaying = true,
-                                    updatedAtMonotonicMs = SyncClockEngine.defaultMonotonicMsProvider().invoke(),
+                                    updatedAtMonotonicMs = SyncClockEngine.currentMonotonicMs(),
                                     sourceApp = "search"
                                 )
-                                statusMessage = null
-                                settingsOpen = false
                             }
-                            .onFailure { statusMessage = it.message }
+                            settingsOpen = false
+                        }
                     }
                 },
                 onImportLyrics = { title, artist, raw ->
                     val parsed = lyricsRepository.parseImportedLyrics(title, artist, raw)
+                        .copy(offsetMs = preferences.defaultLyricOffsetMs)
                     currentTrack = parsed
                     clockEngine.updateTrack(parsed)
-                    localPlayback = PlaybackState(
-                        title = parsed.title,
-                        artist = parsed.artist,
-                        durationMs = parsed.durationMs,
-                        positionMs = 0L,
-                        isPlaying = true,
-                        updatedAtMonotonicMs = SyncClockEngine.defaultMonotonicMsProvider().invoke(),
-                        sourceApp = "imported"
-                    )
+                    if (!externalPlayback.hasActiveTrack) {
+                        localPlayback = PlaybackState(
+                            title = parsed.title,
+                            artist = parsed.artist,
+                            durationMs = parsed.durationMs,
+                            positionMs = 0L,
+                            isPlaying = true,
+                            updatedAtMonotonicMs = SyncClockEngine.currentMonotonicMs(),
+                            sourceApp = "imported"
+                        )
+                    }
                     settingsOpen = false
                 },
                 onLoadDemoTrack = {
                     loadDemoSession()
                     settingsOpen = false
                 },
+                onRefreshLyrics = {
+                    val targetTitle = activePlayback.title.ifBlank { currentTrack?.title.orEmpty() }
+                    val targetArtist = activePlayback.artist.ifBlank { currentTrack?.artist.orEmpty() }
+                    if (targetTitle.isNotBlank()) {
+                        scope.launch {
+                            fetchAndApplyLyrics(
+                                title = targetTitle,
+                                artist = targetArtist,
+                                album = activePlayback.album ?: currentTrack?.album,
+                                durationMs = activePlayback.durationMs.takeIf { it > 0L } ?: (currentTrack?.durationMs ?: 0L),
+                                forceRefresh = true
+                            )
+                        }
+                    }
+                },
+                onRefreshNowPlaying = {
+                    nowPlayingProvider?.refreshSession()
+                },
+                onResetSettings = {
+                    preferences = StagePreferences()
+                    clockEngine.setOffset(preferences.defaultLyricOffsetMs)
+                    currentTrack = currentTrack?.copy(offsetMs = preferences.defaultLyricOffsetMs)
+                    statusMessage = "Settings reset to defaults (+100ms)"
+                },
+                onStartStageReposition = {
+                    settingsOpen = false
+                    repositioningVisualizer = true
+                },
                 onSelectSavedTrack = { saved ->
                     currentTrack = saved
                     clockEngine.updateTrack(saved)
-                    localPlayback = PlaybackState(
-                        title = saved.title,
-                        artist = saved.artist,
-                        durationMs = saved.durationMs,
-                        positionMs = 0L,
-                        isPlaying = true,
-                        updatedAtMonotonicMs = SyncClockEngine.defaultMonotonicMsProvider().invoke(),
-                        sourceApp = "library"
-                    )
+                    if (!externalPlayback.hasActiveTrack) {
+                        localPlayback = PlaybackState(
+                            title = saved.title,
+                            artist = saved.artist,
+                            durationMs = saved.durationMs,
+                            positionMs = 0L,
+                            isPlaying = true,
+                            updatedAtMonotonicMs = SyncClockEngine.currentMonotonicMs(),
+                            sourceApp = "library"
+                        )
+                    }
                     settingsOpen = false
                 },
                 onSaveCurrentTrack = {

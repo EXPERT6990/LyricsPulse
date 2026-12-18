@@ -69,6 +69,45 @@ object AndroidNowPlayingHub : NowPlayingProvider {
         activeController = null
     }
 
+    override fun togglePlayPause() {
+        val controller = activeController ?: run {
+            refreshSession()
+            activeController
+        } ?: return
+
+        val currentState = controller.playbackState?.state
+        runCatching {
+            if (currentState == AndroidPlaybackState.STATE_PLAYING ||
+                currentState == AndroidPlaybackState.STATE_BUFFERING
+            ) {
+                controller.transportControls.pause()
+            } else {
+                controller.transportControls.play()
+            }
+        }
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val controller = activeController ?: return
+        runCatching {
+            controller.transportControls.seekTo(positionMs.coerceAtLeast(0L))
+        }
+    }
+
+    override fun refreshSession() {
+        val ctx = appContext ?: return
+        if (!hasNotificationListenerAccess(ctx)) return
+        val manager = mediaSessionManager
+            ?: (ctx.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager)
+            ?: return
+        mediaSessionManager = manager
+        val component = ComponentName(ctx, NowPlayingNotificationListenerService::class.java)
+        runCatching {
+            val current = manager.getActiveSessions(component)
+            attachToBestController(current)
+        }
+    }
+
     internal fun attachToBestController(controllers: List<MediaController>) {
         if (controllers.isEmpty()) {
             activeController?.unregisterCallback(controllerCallback)

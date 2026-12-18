@@ -62,6 +62,9 @@ interface NowPlayingProvider {
     val playbackState: StateFlow<PlaybackState>
     fun startListening()
     fun stopListening()
+    fun togglePlayPause() {}
+    fun seekTo(positionMs: Long) {}
+    fun refreshSession() {}
 }
 
 interface AudioSpectrumCaptureProvider {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -30,32 +31,45 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lyricpulse.shared.model.LyricFocusMode
 import com.lyricpulse.shared.model.LyricLine
 import com.lyricpulse.shared.model.LyricSyncType
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.LyricVisualStyle
+import com.lyricpulse.shared.model.VisualizerConfig
 import com.lyricpulse.shared.sync.SyncSnapshot
 import com.lyricpulse.shared.sync.WordSyncProgress
 import com.lyricpulse.shared.ui.theme.VisualizerTheme
 import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.min
 
 @Composable
 fun LyricStageView(
     track: LyricTrack?,
     snapshot: SyncSnapshot,
     lyricStyle: LyricVisualStyle,
+    lyricFocusMode: LyricFocusMode,
+    visualizerConfig: VisualizerConfig,
     theme: VisualizerTheme,
     bassEnergy: Float,
     isAodMode: Boolean,
@@ -74,7 +88,7 @@ fun LyricStageView(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Tap anywhere to load a track, paste LRC/TTML, or customize the stage",
+                    text = "Tap anywhere to load a track, refresh Now Playing, or customize the stage",
                     color = theme.lyricInactiveColor,
                     fontSize = 14.sp,
                     textAlign = TextAlign.Center,
@@ -107,7 +121,6 @@ fun LyricStageView(
         return
     }
 
-    // Minimalist OLED AOD mode renders only the active line + adjacent context
     if (isAodMode) {
         val activeLine = snapshot.activeLine ?: track.lines.firstOrNull()
         val nextLine = track.lines.getOrNull((snapshot.activeLineIndex + 1).coerceAtLeast(0))
@@ -145,31 +158,44 @@ fun LyricStageView(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        contentPadding = PaddingValues(top = 180.dp, bottom = 220.dp, start = 24.dp, end = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.fillMaxSize()
-    ) {
-        itemsIndexed(
-            items = track.lines,
-            key = { _, line -> line.id }
-        ) { index, line ->
-            val isActive = index == snapshot.activeLineIndex
-            val distance = abs(index - snapshot.activeLineIndex.coerceAtLeast(0))
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val stageWidthPx = with(density) { maxWidth.toPx() }
+        val stageHeightPx = with(density) { maxHeight.toPx() }
+        val circleCenterX = stageWidthPx * visualizerConfig.centerX.coerceIn(0.1f, 0.9f)
+        val circleCenterY = stageHeightPx * visualizerConfig.centerY.coerceIn(0.1f, 0.9f)
+        val circleRadiusPx = min(stageWidthPx, stageHeightPx) * 0.24f * visualizerConfig.scale.coerceIn(0.45f, 1.9f)
 
-            LyricLineRow(
-                line = line,
-                isActive = isActive,
-                distanceFromActive = distance,
-                lineProgress = if (isActive) snapshot.lineProgress else 0f,
-                wordProgresses = if (isActive) snapshot.wordProgresses else emptyList(),
-                lyricStyle = lyricStyle,
-                theme = theme,
-                bassEnergy = bassEnergy,
-                onClick = { onSelectLine(line) }
-            )
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(top = 180.dp, bottom = 220.dp, start = 24.dp, end = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            itemsIndexed(
+                items = track.lines,
+                key = { _, line -> line.id }
+            ) { index, line ->
+                val isActive = index == snapshot.activeLineIndex
+                val distance = abs(index - snapshot.activeLineIndex.coerceAtLeast(0))
+
+                LyricLineRow(
+                    line = line,
+                    isActive = isActive,
+                    distanceFromActive = distance,
+                    lineProgress = if (isActive) snapshot.lineProgress else 0f,
+                    wordProgresses = if (isActive) snapshot.wordProgresses else emptyList(),
+                    lyricStyle = lyricStyle,
+                    lyricFocusMode = lyricFocusMode,
+                    circleCenterX = circleCenterX,
+                    circleCenterY = circleCenterY,
+                    circleRadiusPx = circleRadiusPx,
+                    theme = theme,
+                    bassEnergy = bassEnergy,
+                    onClick = { onSelectLine(line) }
+                )
+            }
         }
     }
 }
@@ -183,19 +209,52 @@ private fun LyricLineRow(
     lineProgress: Float,
     wordProgresses: List<WordSyncProgress>,
     lyricStyle: LyricVisualStyle,
+    lyricFocusMode: LyricFocusMode,
+    circleCenterX: Float,
+    circleCenterY: Float,
+    circleRadiusPx: Float,
     theme: VisualizerTheme,
     bassEnergy: Float,
     onClick: () -> Unit
 ) {
-    val targetAlpha = when {
-        isActive -> 1f
-        distanceFromActive == 1 -> 0.58f
-        distanceFromActive == 2 -> 0.36f
-        else -> 0.22f
+    var rowCenterX by remember { mutableFloatStateOf(circleCenterX) }
+    var rowCenterY by remember { mutableFloatStateOf(circleCenterY) }
+
+    val (targetAlpha, targetBlurDp) = when (lyricFocusMode) {
+        LyricFocusMode.INSIDE_ROUND_VISUALIZER -> {
+            val radialDist = hypot(rowCenterX - circleCenterX, rowCenterY - circleCenterY)
+            when {
+                radialDist <= circleRadiusPx * 0.80f -> (if (isActive) 1f else 0.72f) to 0.dp
+                radialDist <= circleRadiusPx * 1.12f -> 0.52f to 3.5.dp
+                else -> 0.22f to 10.dp
+            }
+        }
+        LyricFocusMode.SIMPMUSIC_DEPTH_BLUR -> {
+            when {
+                isActive -> 1f to 0.dp
+                distanceFromActive == 1 -> 0.58f to 2.5.dp
+                distanceFromActive == 2 -> 0.36f to 5.5.dp
+                else -> 0.20f to 8.5.dp
+            }
+        }
+        LyricFocusMode.STANDARD -> {
+            val alpha = when {
+                isActive -> 1f
+                distanceFromActive == 1 -> 0.58f
+                distanceFromActive == 2 -> 0.36f
+                else -> 0.22f
+            }
+            alpha to 0.dp
+        }
     }
+
     val animatedAlpha by animateFloatAsState(
         targetValue = targetAlpha,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+    )
+    val animatedBlur: Dp by animateDpAsState(
+        targetValue = targetBlurDp,
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
     )
     val animatedScale by animateFloatAsState(
         targetValue = if (isActive) 1.05f + (bassEnergy * 0.02f) else 0.96f,
@@ -203,16 +262,16 @@ private fun LyricLineRow(
     )
 
     val containerModifier = if (isActive && lyricStyle == LyricVisualStyle.LIQUID_CRYSTAL) {
-        val shape = RoundedCornerShape(22.dp)
+        val shape = RoundedCornerShape(24.dp)
         Modifier
             .fillMaxWidth(0.94f)
             .clip(shape)
             .background(
                 brush = Brush.horizontalGradient(
                     colors = listOf(
-                        theme.surfaceColor.copy(alpha = 0.42f),
-                        theme.primaryAccent.copy(alpha = 0.16f + lineProgress * 0.14f),
-                        theme.surfaceColor.copy(alpha = 0.42f)
+                        Color(0xFF0E1016).copy(alpha = 0.56f),
+                        theme.primaryAccent.copy(alpha = 0.20f + lineProgress * 0.14f),
+                        Color(0xFF0E1016).copy(alpha = 0.56f)
                     )
                 ),
                 shape = shape
@@ -221,8 +280,8 @@ private fun LyricLineRow(
                 width = 1.dp,
                 brush = Brush.linearGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.32f),
-                        theme.glowColor.copy(alpha = 0.28f),
+                        Color.White.copy(alpha = 0.42f),
+                        theme.glowColor.copy(alpha = 0.24f),
                         Color.White.copy(alpha = 0.08f)
                     )
                 ),
@@ -238,10 +297,16 @@ private fun LyricLineRow(
     Box(
         contentAlignment = Alignment.Center,
         modifier = containerModifier
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInParent()
+                rowCenterX = pos.x + coords.size.width / 2f
+                rowCenterY = pos.y + coords.size.height / 2f
+            }
             .graphicsLayer {
                 scaleX = animatedScale
                 scaleY = animatedScale
             }
+            .then(if (animatedBlur > 0.2.dp) Modifier.blur(animatedBlur) else Modifier)
             .alpha(animatedAlpha)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -310,10 +375,10 @@ private fun KineticWordToken(
     )
 
     val targetColor = when {
-        wordProgress.isActive && lyricStyle == LyricVisualStyle.LIQUID_CRYSTAL -> theme.glowColor
+        wordProgress.isActive && lyricStyle == LyricVisualStyle.LIQUID_CRYSTAL -> Color.White
         wordProgress.isActive -> theme.primaryAccent
         wordProgress.isPassed -> theme.lyricActiveColor
-        else -> theme.lyricInactiveColor.copy(alpha = 0.7f)
+        else -> theme.lyricInactiveColor.copy(alpha = 0.55f)
     }
     val wordColor by animateColorAsState(
         targetValue = targetColor,

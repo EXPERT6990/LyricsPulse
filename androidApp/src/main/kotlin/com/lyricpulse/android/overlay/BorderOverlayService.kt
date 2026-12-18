@@ -6,9 +6,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.SweepGradient
 import android.os.Build
@@ -30,13 +32,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 
 class BorderOverlayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var windowManager: WindowManager? = null
-    private var overlayView: BorderVisualizerView? = null
+    private var overlayView: FluidBorderVisualizerView? = null
     private var renderJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -64,8 +68,8 @@ class BorderOverlayService : Service() {
             )
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("LyricPulse Border Overlay")
-            .setContentText("Rendering edge visualizer over other apps")
+            .setContentTitle("LyricPulse Fluid Border")
+            .setContentText("Rendering fluid bloom visualizer over other apps")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
             .build()
@@ -86,7 +90,7 @@ class BorderOverlayService : Service() {
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         windowManager = wm
 
-        val view = BorderVisualizerView(this)
+        val view = FluidBorderVisualizerView(this)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -119,9 +123,9 @@ class BorderOverlayService : Service() {
                         val w = abs(sin(phase + (i * PI / 10.0))).toFloat()
                         0.2f + w * 0.65f
                     }
-                    view.updateSpectrum(synth, (0.35f + 0.45f * abs(sin(phase * 1.4f))).toFloat())
+                    view.updateSpectrum(synth, (0.35f + 0.45f * abs(sin(phase * 1.4f))).toFloat(), phase)
                 } else {
-                    view.updateSpectrum(frame.bands, frame.beatPulse)
+                    view.updateSpectrum(frame.bands, frame.beatPulse, phase)
                 }
                 delay(16L)
             }
@@ -139,40 +143,58 @@ class BorderOverlayService : Service() {
         super.onDestroy()
     }
 
-    private class BorderVisualizerView(context: Context) : View(context) {
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private class FluidBorderVisualizerView(context: Context) : View(context) {
+        private val outerBloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            maskFilter = BlurMaskFilter(28f, BlurMaskFilter.Blur.NORMAL)
         }
-        private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val midBloomPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
-            color = Color.argb(215, 56, 189, 248)
+            strokeJoin = Paint.Join.ROUND
+            maskFilter = BlurMaskFilter(12f, BlurMaskFilter.Blur.NORMAL)
         }
+        private val coreWavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        private val fluidPath = Path()
         private var bands: FloatArray = FloatArray(32)
         private var beatPulse: Float = 0f
-        private var gradient: SweepGradient? = null
+        private var timePhase: Float = 0f
 
-        fun updateSpectrum(newBands: FloatArray, pulse: Float) {
+        init {
+            // Software layer ensures BlurMaskFilter bloom renders reliably on overlay surfaces
+            setLayerType(LAYER_TYPE_SOFTWARE, null)
+        }
+
+        fun updateSpectrum(newBands: FloatArray, pulse: Float, phase: Float) {
             bands = newBands
             beatPulse = pulse
+            timePhase = phase
             invalidate()
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
             super.onSizeChanged(w, h, oldw, oldh)
             if (w > 0 && h > 0) {
-                gradient = SweepGradient(
+                val gradient = SweepGradient(
                     w / 2f,
                     h / 2f,
                     intArrayOf(
-                        Color.argb(220, 56, 189, 248),
-                        Color.argb(220, 37, 99, 235),
-                        Color.argb(220, 125, 211, 252),
-                        Color.argb(220, 56, 189, 248)
+                        Color.argb(235, 66, 133, 244),
+                        Color.argb(235, 56, 189, 248),
+                        Color.argb(235, 52, 168, 83),
+                        Color.argb(235, 251, 188, 5),
+                        Color.argb(235, 234, 67, 53),
+                        Color.argb(235, 66, 133, 244)
                     ),
                     null
                 )
-                borderPaint.shader = gradient
+                outerBloomPaint.shader = gradient
+                midBloomPaint.shader = gradient
+                coreWavePaint.shader = gradient
             }
         }
 
@@ -180,36 +202,52 @@ class BorderOverlayService : Service() {
             super.onDraw(canvas)
             val w = width.toFloat()
             val h = height.toFloat()
-            if (w <= 0f || h <= 0f) return
+            if (w <= 0f || h <= 0f || bands.isEmpty()) return
 
-            val stroke = resources.displayMetrics.density * (4f + beatPulse * 10f)
-            borderPaint.strokeWidth = stroke
-            borderPaint.alpha = (90 + (beatPulse * 155)).toInt().coerceIn(60, 245)
-            val inset = stroke / 2f
-            canvas.drawRoundRect(
-                inset,
-                inset,
-                w - inset,
-                h - inset,
-                resources.displayMetrics.density * 24f,
-                resources.displayMetrics.density * 24f,
-                borderPaint
-            )
+            val d = resources.displayMetrics.density
+            val maxReach = min(w, h) * (0.032f + beatPulse * 0.048f)
+            val steps = 40
 
-            // Side frequency ticks along left and right edges
-            if (bands.isNotEmpty()) {
-                val sideTicks = 24
-                val stepY = h / sideTicks
-                barPaint.strokeWidth = (stepY * 0.42f).coerceIn(3f, 12f)
-                val maxReach = w * 0.048f
-                for (i in 0 until sideTicks) {
-                    val bIdx = (i * bands.size / sideTicks).coerceIn(0, bands.lastIndex)
-                    val reach = (6f + bands[bIdx] * maxReach)
-                    val y = i * stepY + stepY / 2f
-                    canvas.drawLine(0f, y, reach, y, barPaint)
-                    canvas.drawLine(w, y, w - reach, y, barPaint)
-                }
+            fluidPath.reset()
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                val mag = bands[(t * (bands.size - 1)).toInt().coerceIn(0, bands.lastIndex)]
+                val ripple = (0.5f + 0.5f * sin(t * 9f + timePhase * 1.4f)) * mag
+                val x = t * w
+                val y = ripple * maxReach
+                if (i == 0) fluidPath.moveTo(x, y) else fluidPath.lineTo(x, y)
             }
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                val mag = bands[(t * (bands.size - 1)).toInt().coerceIn(0, bands.lastIndex)]
+                val ripple = (0.5f + 0.5f * cos(t * 9f - timePhase * 1.2f)) * mag
+                fluidPath.lineTo(w - ripple * maxReach, t * h)
+            }
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                val mag = bands[(t * (bands.size - 1)).toInt().coerceIn(0, bands.lastIndex)]
+                val ripple = (0.5f + 0.5f * sin(t * 9f + timePhase * 1.6f)) * mag
+                fluidPath.lineTo((1f - t) * w, h - ripple * maxReach)
+            }
+            for (i in 0..steps) {
+                val t = i.toFloat() / steps
+                val mag = bands[(t * (bands.size - 1)).toInt().coerceIn(0, bands.lastIndex)]
+                val ripple = (0.5f + 0.5f * cos(t * 9f + timePhase)) * mag
+                fluidPath.lineTo(ripple * maxReach, (1f - t) * h)
+            }
+            fluidPath.close()
+
+            outerBloomPaint.strokeWidth = d * (16f + beatPulse * 14f)
+            outerBloomPaint.alpha = (90 + beatPulse * 110).toInt().coerceIn(70, 210)
+            canvas.drawPath(fluidPath, outerBloomPaint)
+
+            midBloomPaint.strokeWidth = d * (7f + beatPulse * 6f)
+            midBloomPaint.alpha = (140 + beatPulse * 90).toInt().coerceIn(110, 235)
+            canvas.drawPath(fluidPath, midBloomPaint)
+
+            coreWavePaint.strokeWidth = d * 2.5f
+            coreWavePaint.alpha = 240
+            canvas.drawPath(fluidPath, coreWavePaint)
         }
     }
 

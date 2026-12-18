@@ -51,7 +51,7 @@ data class LyricTrack(
     val rawFormat: LyricFormat,
     val rawContent: String = "",
     val lines: List<LyricLine> = emptyList(),
-    val offsetMs: Long = 0L,
+    val offsetMs: Long = 100L,
     val artworkUrl: String? = null,
     val sourceProvider: String = "local",
     val savedLocally: Boolean = false

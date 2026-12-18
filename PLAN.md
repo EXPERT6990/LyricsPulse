@@ -59,6 +59,13 @@ We build **incrementally milestone by milestone**, pausing between steps to revi
   - `NowPlayingNotificationListenerService` + `MediaSessionManager` live playback & timeline tracker.
   - `AudioPlaybackCaptureService` (`MediaProjection`) + `Visualizer(0)` FFT pipeline + DRM cadence fallback.
   - `BorderOverlayService` (`SYSTEM_ALERT_WINDOW`), `CustomAodActivity` (`ACTION_SCREEN_OFF`), and `LyricDreamService`.
+- [x] **Milestone 3.5 — Reference-Driven Visual Upgrades, Controls & Fixes**
+  - Saved reference screenshots in `./references/`.
+  - Upgraded NCS visualizer to **Particle Mesh Wave Sphere** with Move (X/Y & drag) and Resize (scale) controls.
+  - Added **Fluid Bloom** wave effect to Screen Border Overlay & Compose Border Pulse visualizer.
+  - Added **SimpMusic Depth-of-Field Lyric Blur** + new **Inside Round Visualizer** radial-mask blur mode.
+  - Added **Google Rainbow** color theme, **+100ms** default sync offset, **Reset Settings**, **Refresh Lyrics**, **Refresh Now Playing**, **Explicit AOD Customization** overrides, and Android Adaptive **App Icon**.
+  - Fixed bottom **Play/Pause** and **Seek** controls to dispatch `MediaController.transportControls` to the active external player on Android.
 - [ ] **Milestone 4 — Windows & Linux Desktop Modules (`./windows` & `./linux`)** *(Next Step)*
   - Windows SMTC + WASAPI Loopback + Idle AOD (`./windows`).
   - Linux MPRIS2 + PipeWire/PulseAudio + Idle AOD (`./linux`).

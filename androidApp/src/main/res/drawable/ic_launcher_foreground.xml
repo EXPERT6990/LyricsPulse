@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer NCS halo ring inside adaptive safe zone -->
+    <path
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeColor="#FF38BDF8"
+        android:strokeWidth="3.2"
+        android:fillColor="#00000000" />
+
+    <!-- Inner subtle glow ring -->
+    <path
+        android:pathData="M54,34 A20,20 0 1,1 53.99,34 Z"
+        android:strokeColor="#667DD3FC"
+        android:strokeWidth="1.4"
+        android:fillColor="#00000000" />
+
+    <!-- Symmetric equalizer & lyric cadence bars -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M42,49 L44.5,49 L44.5,59 L42,59 Z" />
+    <path
+        android:fillColor="#FF38BDF8"
+        android:pathData="M47.5,43 L50,43 L50,65 L47.5,65 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M52.75,39 L55.25,39 L55.25,69 L52.75,69 Z" />
+    <path
+        android:fillColor="#FFFBBC05"
+        android:pathData="M58,44 L60.5,44 L60.5,64 L58,64 Z" />
+    <path
+        android:fillColor="#FF34A853"
+        android:pathData="M63.5,49 L66,49 L66,59 L63.5,59 Z" />
+</vector>

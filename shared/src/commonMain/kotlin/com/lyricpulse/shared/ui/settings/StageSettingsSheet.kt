@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyricpulse.shared.model.BackgroundStyle
+import com.lyricpulse.shared.model.LyricFocusMode
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.LyricVisualStyle
 import com.lyricpulse.shared.model.StageDisplayMode
@@ -68,6 +69,10 @@ fun StageSettingsOverlay(
     onSearchAndLoad: (title: String, artist: String) -> Unit,
     onImportLyrics: (title: String, artist: String, rawText: String) -> Unit,
     onLoadDemoTrack: () -> Unit,
+    onRefreshLyrics: () -> Unit,
+    onRefreshNowPlaying: () -> Unit,
+    onResetSettings: () -> Unit,
+    onStartStageReposition: () -> Unit,
     onSelectSavedTrack: (LyricTrack) -> Unit,
     onSaveCurrentTrack: () -> Unit,
     onSetDisplayWindowMode: (DisplayWindowMode) -> Unit,
@@ -93,11 +98,11 @@ fun StageSettingsOverlay(
                 .fillMaxWidth(0.92f)
                 .fillMaxHeight()
                 .background(theme.surfaceColor.copy(alpha = 0.94f))
-                .border(1.dp, Color.White.copy(alpha = 0.10f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+            verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // Header
             Row(
@@ -113,6 +118,24 @@ fun StageSettingsOverlay(
                 )
                 IconButton(onClick = onClose, modifier = Modifier.size(44.dp)) {
                     Icon(StageIcons.Close, contentDescription = "Close settings", tint = theme.lyricActiveColor)
+                }
+            }
+
+            // Quick Actions: Refresh Now Playing & Refresh Lyrics
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onRefreshNowPlaying,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Refresh Now Playing", color = theme.lyricActiveColor, fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onRefreshLyrics,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Refresh Lyrics", color = theme.lyricActiveColor, fontSize = 12.sp)
                 }
             }
 
@@ -137,8 +160,8 @@ fun StageSettingsOverlay(
                 onSelect = { onUpdatePreferences(preferences.copy(targetFps = it)) }
             )
 
-            // 2. Lyric Visualization Style (SimpMusic-inspired)
-            SectionHeader("Lyric Effect Style", theme)
+            // 2. Lyric Visualization Style & Blur Focus Mode
+            SectionHeader("Lyric Effect & Blur Mode", theme)
             SegmentedOptionRow(
                 options = listOf(
                     LyricVisualStyle.LIQUID_CRYSTAL to "Liquid Crystal",
@@ -149,6 +172,18 @@ fun StageSettingsOverlay(
                 selected = preferences.lyricStyle,
                 theme = theme,
                 onSelect = { onUpdatePreferences(preferences.copy(lyricStyle = it)) }
+            )
+
+            Text("Lyric Blur / Mask", color = theme.lyricInactiveColor, fontSize = 12.sp)
+            SegmentedOptionRow(
+                options = listOf(
+                    LyricFocusMode.SIMPMUSIC_DEPTH_BLUR to "SimpMusic Blur",
+                    LyricFocusMode.INSIDE_ROUND_VISUALIZER to "Inside Round",
+                    LyricFocusMode.STANDARD to "Sharp All"
+                ),
+                selected = preferences.lyricFocusMode,
+                theme = theme,
+                onSelect = { onUpdatePreferences(preferences.copy(lyricFocusMode = it)) }
             )
 
             // 3. Background Options (Artwork, Custom GIF/Image, Gradient, OLED)
@@ -195,14 +230,14 @@ fun StageSettingsOverlay(
                 }
             }
 
-            // 4. NCS Visualizer Customization
+            // 4. NCS Visualizer Customization + Move / Resize
             SectionHeader("Visualizer Engine & Theme", theme)
             SegmentedOptionRow(
                 options = listOf(
-                    VisualizerStyle.NCS_RADIAL to "NCS Halo",
+                    VisualizerStyle.NCS_RADIAL to "NCS Sphere",
                     VisualizerStyle.SPECTRUM_BARS to "Bars",
                     VisualizerStyle.DUAL_MIRROR_WAVE to "Wave",
-                    VisualizerStyle.BORDER_PULSE to "Border"
+                    VisualizerStyle.BORDER_PULSE to "Fluid Edge"
                 ),
                 selected = preferences.visualizerConfig.style,
                 theme = theme,
@@ -212,6 +247,71 @@ fun StageSettingsOverlay(
                     )
                 }
             )
+
+            if (preferences.visualizerConfig.style == VisualizerStyle.NCS_RADIAL) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onStartStageReposition,
+                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Drag / Pinch on Stage", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = {
+                            onUpdatePreferences(
+                                preferences.copy(
+                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                        centerX = 0.5f,
+                                        centerY = 0.5f,
+                                        scale = 1.0f
+                                    )
+                                )
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f))
+                    ) {
+                        Text("Recenter", color = theme.lyricActiveColor, fontSize = 12.sp)
+                    }
+                }
+
+                SliderControl(
+                    label = "Round Visualizer Size",
+                    valueText = "${(preferences.visualizerConfig.scale * 100).roundToInt()}%",
+                    value = preferences.visualizerConfig.scale,
+                    range = 0.45f..1.85f,
+                    theme = theme,
+                    onValueChange = {
+                        onUpdatePreferences(
+                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(scale = it))
+                        )
+                    }
+                )
+                SliderControl(
+                    label = "Horizontal Position",
+                    valueText = "${(preferences.visualizerConfig.centerX * 100).roundToInt()}%",
+                    value = preferences.visualizerConfig.centerX,
+                    range = 0.15f..0.85f,
+                    theme = theme,
+                    onValueChange = {
+                        onUpdatePreferences(
+                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(centerX = it))
+                        )
+                    }
+                )
+                SliderControl(
+                    label = "Vertical Position",
+                    valueText = "${(preferences.visualizerConfig.centerY * 100).roundToInt()}%",
+                    value = preferences.visualizerConfig.centerY,
+                    range = 0.15f..0.85f,
+                    theme = theme,
+                    onValueChange = {
+                        onUpdatePreferences(
+                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(centerY = it))
+                        )
+                    }
+                )
+            }
 
             Text("Resolution (FFT Bands)", color = theme.lyricInactiveColor, fontSize = 12.sp)
             SegmentedOptionRow(
@@ -292,8 +392,8 @@ fun StageSettingsOverlay(
                 }
             }
 
-            // 5. Screen & Platform Modes
-            SectionHeader("Screen & AOD Modes", theme)
+            // 5. Screen & Explicit AOD Customization
+            SectionHeader("Screen & Explicit AOD Settings", theme)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -310,7 +410,7 @@ fun StageSettingsOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Screen Border Overlay", color = theme.lyricActiveColor, fontSize = 14.sp)
+                Text("Fluid Edge Border Overlay", color = theme.lyricActiveColor, fontSize = 14.sp)
                 Switch(
                     checked = borderOverlayEnabled,
                     onCheckedChange = { enabled ->
@@ -329,7 +429,7 @@ fun StageSettingsOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Custom Screen-Off AOD", color = theme.lyricActiveColor, fontSize = 14.sp)
+                    Text("Launch AOD on Screen Off", color = theme.lyricActiveColor, fontSize = 14.sp)
                     Switch(
                         checked = aodEnabled,
                         onCheckedChange = { enabled ->
@@ -343,12 +443,95 @@ fun StageSettingsOverlay(
                 options = listOf(
                     DisplayWindowMode.BORDERLESS_FULLSCREEN to "Fullscreen",
                     DisplayWindowMode.WINDOWED to "Windowed",
-                    DisplayWindowMode.ALWAYS_ON_DISPLAY to "AOD Mode"
+                    DisplayWindowMode.ALWAYS_ON_DISPLAY to "AOD Preview"
                 ),
                 selected = displayMode,
                 theme = theme,
                 onSelect = onSetDisplayWindowMode
             )
+
+            // Explicit AOD Override Toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Customize AOD Explicitly", color = theme.lyricActiveColor, fontSize = 14.sp)
+                    Text(
+                        text = if (preferences.aodCustomSettings.useCustomSettings)
+                            "AOD uses dedicated overrides below"
+                        else
+                            "AOD inherits your active stage settings on OLED black",
+                        color = theme.lyricInactiveColor,
+                        fontSize = 11.sp
+                    )
+                }
+                Switch(
+                    checked = preferences.aodCustomSettings.useCustomSettings,
+                    onCheckedChange = { custom ->
+                        onUpdatePreferences(
+                            preferences.copy(
+                                aodCustomSettings = preferences.aodCustomSettings.copy(useCustomSettings = custom)
+                            )
+                        )
+                    }
+                )
+            }
+
+            if (preferences.aodCustomSettings.useCustomSettings) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.04f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("AOD Display Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                    SegmentedOptionRow(
+                        options = listOf(
+                            StageDisplayMode.VISUALIZER_AND_LYRICS to "Both",
+                            StageDisplayMode.VISUALIZER_ONLY to "Visualizer",
+                            StageDisplayMode.LYRICS_ONLY to "Lyrics"
+                        ),
+                        selected = preferences.aodCustomSettings.displayMode,
+                        theme = theme,
+                        onSelect = {
+                            onUpdatePreferences(
+                                preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(displayMode = it))
+                            )
+                        }
+                    )
+                    Text("AOD FPS", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                    SegmentedOptionRow(
+                        options = TargetFps.entries.map { it to "${it.fps}" },
+                        selected = preferences.aodCustomSettings.targetFps,
+                        theme = theme,
+                        onSelect = {
+                            onUpdatePreferences(
+                                preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(targetFps = it))
+                            )
+                        }
+                    )
+                    Text("AOD Visualizer Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                    SegmentedOptionRow(
+                        options = listOf(
+                            VisualizerStyle.NCS_RADIAL to "NCS Sphere",
+                            VisualizerStyle.BORDER_PULSE to "Fluid Edge",
+                            VisualizerStyle.SPECTRUM_BARS to "Bars"
+                        ),
+                        selected = preferences.aodCustomSettings.visualizerStyle,
+                        theme = theme,
+                        onSelect = {
+                            onUpdatePreferences(
+                                preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(visualizerStyle = it))
+                            )
+                        }
+                    )
+                }
+            }
 
             if (platformBridge.onRequestNotificationAccess != null || platformBridge.onRequestAudioCapture != null) {
                 SectionHeader("Device Integrations", theme)
@@ -483,6 +666,15 @@ fun StageSettingsOverlay(
                         }
                     }
                 }
+            }
+
+            // Reset All Settings
+            Button(
+                onClick = onResetSettings,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D).copy(alpha = 0.72f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Reset Settings to Defaults (+100ms)", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
 
             Spacer(modifier = Modifier.height(24.dp))

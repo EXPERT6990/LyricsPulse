@@ -29,6 +29,13 @@ enum class LyricVisualStyle {
 }
 
 @Serializable
+enum class LyricFocusMode {
+    SIMPMUSIC_DEPTH_BLUR,
+    INSIDE_ROUND_VISUALIZER,
+    STANDARD
+}
+
+@Serializable
 enum class VisualizerStyle {
     NCS_RADIAL,
     SPECTRUM_BARS,
@@ -52,7 +59,10 @@ data class VisualizerConfig(
     val bassReactivity: Float = 1.25f,
     val smoothing: Float = 0.72f,
     val themeId: String = "ncs_electric_cyan",
-    val glowIntensity: Float = 0.85f
+    val glowIntensity: Float = 0.90f,
+    val centerX: Float = 0.5f,
+    val centerY: Float = 0.5f,
+    val scale: Float = 1.0f
 ) {
     init {
         require(resolutionBands in 16..512) { "Resolution bands must be between 16 and 512." }
@@ -60,14 +70,44 @@ data class VisualizerConfig(
 }
 
 @Serializable
+data class AodCustomSettings(
+    val useCustomSettings: Boolean = false,
+    val displayMode: StageDisplayMode = StageDisplayMode.VISUALIZER_AND_LYRICS,
+    val visualizerStyle: VisualizerStyle = VisualizerStyle.NCS_RADIAL,
+    val lyricStyle: LyricVisualStyle = LyricVisualStyle.CLASSIC_HIGHLIGHT,
+    val lyricFocusMode: LyricFocusMode = LyricFocusMode.SIMPMUSIC_DEPTH_BLUR,
+    val themeId: String = "oled_monochrome",
+    val targetFps: TargetFps = TargetFps.FPS_45,
+    val dimAlpha: Float = 0.86f
+)
+
+@Serializable
 data class StagePreferences(
     val displayMode: StageDisplayMode = StageDisplayMode.VISUALIZER_AND_LYRICS,
     val targetFps: TargetFps = TargetFps.FPS_60,
     val lyricStyle: LyricVisualStyle = LyricVisualStyle.LIQUID_CRYSTAL,
+    val lyricFocusMode: LyricFocusMode = LyricFocusMode.SIMPMUSIC_DEPTH_BLUR,
     val backgroundStyle: BackgroundStyle = BackgroundStyle.SONG_ARTWORK_BLUR,
     val customBackgroundUri: String? = null,
     val customBackgroundIsGif: Boolean = false,
     val controlsAutoHideMs: Long = 3_000L,
     val keepScreenOn: Boolean = true,
-    val visualizerConfig: VisualizerConfig = VisualizerConfig()
-)
+    val defaultLyricOffsetMs: Long = 100L,
+    val visualizerConfig: VisualizerConfig = VisualizerConfig(),
+    val aodCustomSettings: AodCustomSettings = AodCustomSettings()
+) {
+    fun resolveForStage(isAodMode: Boolean): StagePreferences {
+        if (!isAodMode || !aodCustomSettings.useCustomSettings) return this
+        return copy(
+            displayMode = aodCustomSettings.displayMode,
+            targetFps = aodCustomSettings.targetFps,
+            lyricStyle = aodCustomSettings.lyricStyle,
+            lyricFocusMode = aodCustomSettings.lyricFocusMode,
+            backgroundStyle = BackgroundStyle.OLED_PURE_BLACK,
+            visualizerConfig = visualizerConfig.copy(
+                style = aodCustomSettings.visualizerStyle,
+                themeId = aodCustomSettings.themeId
+            )
+        )
+    }
+}
