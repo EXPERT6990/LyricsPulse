@@ -39,6 +39,9 @@ android {
 
 dependencies {
     implementation(projects.shared)
+    implementation(compose.runtime)
+    implementation(compose.foundation)
+    implementation(compose.ui)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.activity.compose)

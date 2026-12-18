@@ -56,7 +56,8 @@ class JsonFileTrackCacheStore(
     override suspend fun updateOffset(key: String, offsetMs: Long) = withContext(Dispatchers.Default) {
         mutex.withLock {
             ensureLoaded()
-            cache[key]?.let { existing ->
+            val existing = cache[key]
+            if (existing != null) {
                 cache[key] = existing.copy(offsetMs = offsetMs)
                 persist()
             }
