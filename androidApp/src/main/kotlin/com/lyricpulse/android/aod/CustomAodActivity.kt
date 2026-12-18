@@ -1,6 +1,5 @@
 package com.lyricpulse.android.aod
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -69,23 +68,16 @@ class CustomAodActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (BorderOverlayService.isRunning) {
-            startService(
-                Intent(this, BorderOverlayService::class.java).apply {
-                    action = BorderOverlayService.ACTION_APP_FOREGROUND
-                }
-            )
-        }
+        BorderOverlayService.setHostAppInForeground(true)
     }
 
     override fun onPause() {
-        if (BorderOverlayService.isRunning) {
-            startService(
-                Intent(this, BorderOverlayService::class.java).apply {
-                    action = BorderOverlayService.ACTION_APP_BACKGROUND
-                }
-            )
-        }
+        BorderOverlayService.setHostAppInForeground(false)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        BorderOverlayService.setHostAppInForeground(false)
+        super.onDestroy()
     }
 }

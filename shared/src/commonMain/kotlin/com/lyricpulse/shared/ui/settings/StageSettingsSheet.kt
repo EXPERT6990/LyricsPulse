@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +46,7 @@ import com.lyricpulse.shared.model.BackgroundStyle
 import com.lyricpulse.shared.model.LyricFocusMode
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.LyricVisualStyle
+import com.lyricpulse.shared.model.NcsVisualStyle
 import com.lyricpulse.shared.model.StageDisplayMode
 import com.lyricpulse.shared.model.StagePreferences
 import com.lyricpulse.shared.model.TargetFps
@@ -56,6 +58,13 @@ import com.lyricpulse.shared.ui.components.StageIcons
 import com.lyricpulse.shared.ui.theme.VisualizerTheme
 import com.lyricpulse.shared.ui.theme.VisualizerThemes
 import kotlin.math.roundToInt
+
+private enum class SettingsTab(val label: String) {
+    VISUALIZER("Visualizer"),
+    LYRICS("Lyrics"),
+    SCREEN_AOD("Screen & AOD"),
+    LIBRARY("Library")
+}
 
 @Composable
 fun StageSettingsOverlay(
@@ -83,10 +92,13 @@ fun StageSettingsOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var activeTab by remember { mutableStateOf(SettingsTab.VISUALIZER) }
     var searchTitle by remember(currentTrack?.id) { mutableStateOf(currentTrack?.title.orEmpty()) }
     var searchArtist by remember(currentTrack?.id) { mutableStateOf(currentTrack?.artist.orEmpty()) }
     var customBgUri by remember(preferences.customBackgroundUri) { mutableStateOf(preferences.customBackgroundUri.orEmpty()) }
     var rawImportText by remember { mutableStateOf("") }
+
+    val isNcsSelected = preferences.visualizerConfig.style == VisualizerStyle.NCS_RADIAL
 
     Box(
         modifier = modifier
@@ -103,9 +115,7 @@ fun StageSettingsOverlay(
                 .background(theme.surfaceColor.copy(alpha = 0.94f))
                 .border(1.dp, Color.White.copy(alpha = 0.12f))
                 .clickable(enabled = false) {}
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
             // Header
             Row(
@@ -124,582 +134,739 @@ fun StageSettingsOverlay(
                 }
             }
 
-            // Quick Actions: Refresh Now Playing & Refresh Lyrics
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = onRefreshNowPlaying,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Refresh Now Playing", color = theme.lyricActiveColor, fontSize = 12.sp)
-                }
-                Button(
-                    onClick = onRefreshLyrics,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Refresh Lyrics", color = theme.lyricActiveColor, fontSize = 12.sp)
-                }
-            }
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // 1. Display Mode & Frame Rate (45 / 60 / 90 / 120 FPS)
-            SectionHeader("Display & Refresh Rate", theme)
-            SegmentedOptionRow(
-                options = listOf(
-                    StageDisplayMode.VISUALIZER_AND_LYRICS to "Both",
-                    StageDisplayMode.VISUALIZER_ONLY to "Visualizer",
-                    StageDisplayMode.LYRICS_ONLY to "Lyrics"
-                ),
-                selected = preferences.displayMode,
-                theme = theme,
-                onSelect = { onUpdatePreferences(preferences.copy(displayMode = it)) }
-            )
-
-            Text("Frame Rate (FPS)", color = theme.lyricInactiveColor, fontSize = 12.sp)
-            SegmentedOptionRow(
-                options = TargetFps.entries.map { it to "${it.fps} FPS" },
-                selected = preferences.targetFps,
-                theme = theme,
-                onSelect = { onUpdatePreferences(preferences.copy(targetFps = it)) }
-            )
-
-            // 2. Lyric Visualization Style & Blur Focus Mode
-            SectionHeader("Lyric Effect & Blur Mode", theme)
-            SegmentedOptionRow(
-                options = listOf(
-                    LyricVisualStyle.LIQUID_CRYSTAL to "Liquid Crystal",
-                    LyricVisualStyle.DYNAMIC_RAISING to "Raising",
-                    LyricVisualStyle.CLASSIC_HIGHLIGHT to "Classic",
-                    LyricVisualStyle.POPPING_UP to "Pop-Up"
-                ),
-                selected = preferences.lyricStyle,
-                theme = theme,
-                onSelect = { onUpdatePreferences(preferences.copy(lyricStyle = it)) }
-            )
-
-            Text("Lyric Blur / Mask", color = theme.lyricInactiveColor, fontSize = 12.sp)
-            SegmentedOptionRow(
-                options = listOf(
-                    LyricFocusMode.SIMPMUSIC_DEPTH_BLUR to "SimpMusic Blur",
-                    LyricFocusMode.INSIDE_ROUND_VISUALIZER to "Inside Round",
-                    LyricFocusMode.STANDARD to "Sharp All"
-                ),
-                selected = preferences.lyricFocusMode,
-                theme = theme,
-                onSelect = { onUpdatePreferences(preferences.copy(lyricFocusMode = it)) }
-            )
-
-            // 3. Background Options (Artwork, Custom GIF/Image, Gradient, OLED)
-            SectionHeader("Background Layer", theme)
-            SegmentedOptionRow(
-                options = listOf(
-                    BackgroundStyle.SONG_ARTWORK_BLUR to "Song Art",
-                    BackgroundStyle.CUSTOM_IMAGE_OR_GIF to "GIF / Image",
-                    BackgroundStyle.THEME_GRADIENT to "Shader",
-                    BackgroundStyle.OLED_PURE_BLACK to "OLED Black"
-                ),
-                selected = preferences.backgroundStyle,
-                theme = theme,
-                onSelect = { onUpdatePreferences(preferences.copy(backgroundStyle = it)) }
-            )
-
-            if (preferences.backgroundStyle == BackgroundStyle.CUSTOM_IMAGE_OR_GIF) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = customBgUri,
-                        onValueChange = { customBgUri = it },
-                        label = { Text("Image or GIF URL / URI") },
-                        singleLine = true,
-                        colors = settingsFieldColors(theme),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Button(
-                        onClick = {
-                            onUpdatePreferences(
-                                preferences.copy(
-                                    customBackgroundUri = customBgUri.trim().ifEmpty { null },
-                                    customBackgroundIsGif = customBgUri.lowercase().endsWith(".gif")
-                                )
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
-                    ) {
-                        Text("Apply", color = Color.Black, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-            // 4. NCS Visualizer Customization + Move / Resize
-            SectionHeader("Visualizer Engine & Theme", theme)
-            SegmentedOptionRow(
-                options = listOf(
-                    VisualizerStyle.NCS_RADIAL to "NCS Sphere",
-                    VisualizerStyle.SPECTRUM_BARS to "Bars",
-                    VisualizerStyle.DUAL_MIRROR_WAVE to "Wave",
-                    VisualizerStyle.BORDER_PULSE to "Fluid Edge"
-                ),
-                selected = preferences.visualizerConfig.style,
-                theme = theme,
-                onSelect = {
-                    onUpdatePreferences(
-                        preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(style = it))
-                    )
-                }
-            )
-
-            Text("Audio Reactivity Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
-            SegmentedOptionRow(
-                options = listOf(
-                    VisualizerReactivityMode.ADAPTIVE_INTENSITY to "Adaptive (Beat)",
-                    VisualizerReactivityMode.FREQUENCY to "Frequency",
-                    VisualizerReactivityMode.HYBRID to "Audio Hybrid"
-                ),
-                selected = preferences.visualizerConfig.reactivityMode,
-                theme = theme,
-                onSelect = {
-                    onUpdatePreferences(
-                        preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(reactivityMode = it))
-                    )
-                }
-            )
-
-            if (preferences.visualizerConfig.style == VisualizerStyle.NCS_RADIAL) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onStartStageReposition,
-                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Drag / Pinch on Stage", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    Button(
-                        onClick = {
-                            onUpdatePreferences(
-                                preferences.copy(
-                                    visualizerConfig = preferences.visualizerConfig.copy(
-                                        centerX = 0.5f,
-                                        centerY = 0.5f,
-                                        scale = 1.0f
-                                    )
-                                )
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f))
-                    ) {
-                        Text("Recenter", color = theme.lyricActiveColor, fontSize = 12.sp)
-                    }
-                }
-
-                SliderControl(
-                    label = "Round Visualizer Size",
-                    valueText = "${(preferences.visualizerConfig.scale * 100).roundToInt()}%",
-                    value = preferences.visualizerConfig.scale,
-                    range = 0.45f..1.85f,
-                    theme = theme,
-                    onValueChange = {
-                        onUpdatePreferences(
-                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(scale = it))
-                        )
-                    }
-                )
-                SliderControl(
-                    label = "Horizontal Position",
-                    valueText = "${(preferences.visualizerConfig.centerX * 100).roundToInt()}%",
-                    value = preferences.visualizerConfig.centerX,
-                    range = 0.15f..0.85f,
-                    theme = theme,
-                    onValueChange = {
-                        onUpdatePreferences(
-                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(centerX = it))
-                        )
-                    }
-                )
-                SliderControl(
-                    label = "Vertical Position",
-                    valueText = "${(preferences.visualizerConfig.centerY * 100).roundToInt()}%",
-                    value = preferences.visualizerConfig.centerY,
-                    range = 0.15f..0.85f,
-                    theme = theme,
-                    onValueChange = {
-                        onUpdatePreferences(
-                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(centerY = it))
-                        )
-                    }
-                )
-            }
-
-            Text("Resolution (FFT Bands)", color = theme.lyricInactiveColor, fontSize = 12.sp)
-            SegmentedOptionRow(
-                options = listOf(32 to "32", 64 to "64", 128 to "128", 256 to "256"),
-                selected = preferences.visualizerConfig.resolutionBands,
-                theme = theme,
-                onSelect = {
-                    onUpdatePreferences(
-                        preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(resolutionBands = it))
-                    )
-                }
-            )
-
-            SliderControl(
-                label = "Strength",
-                valueText = "${(preferences.visualizerConfig.strength * 100).roundToInt()}%",
-                value = preferences.visualizerConfig.strength,
-                range = 0.3f..2.5f,
-                theme = theme,
-                onValueChange = {
-                    onUpdatePreferences(
-                        preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(strength = it))
-                    )
-                }
-            )
-
-            SliderControl(
-                label = "Bass Reactivity",
-                valueText = "${(preferences.visualizerConfig.bassReactivity * 100).roundToInt()}%",
-                value = preferences.visualizerConfig.bassReactivity,
-                range = 0.5f..2.2f,
-                theme = theme,
-                onValueChange = {
-                    onUpdatePreferences(
-                        preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(bassReactivity = it))
-                    )
-                }
-            )
-
-            SliderControl(
-                label = "Smoothing",
-                valueText = "${(preferences.visualizerConfig.smoothing * 100).roundToInt()}%",
-                value = preferences.visualizerConfig.smoothing,
-                range = 0.1f..0.92f,
-                theme = theme,
-                onValueChange = {
-                    onUpdatePreferences(
-                        preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(smoothing = it))
-                    )
-                }
-            )
-
-            Text("Color Theme", color = theme.lyricInactiveColor, fontSize = 12.sp)
+            // Organized Tab Bar
             Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(4.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                VisualizerThemes.all.forEach { t ->
-                    val selected = t.id == preferences.visualizerConfig.themeId
+                SettingsTab.entries.forEach { tab ->
+                    val selected = tab == activeTab
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) t.primaryAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
-                            .border(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) t.primaryAccent else Color.White.copy(alpha = 0.12f),
-                                shape = RoundedCornerShape(10.dp)
-                            )
-                            .clickable {
+                            .background(if (selected) theme.primaryAccent else Color.Transparent)
+                            .clickable { activeTab = tab }
+                            .padding(horizontal = 14.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = tab.label,
+                            color = if (selected) Color.Black else theme.lyricActiveColor.copy(alpha = 0.85f),
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Scrollable Tab Body
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                when (activeTab) {
+                    SettingsTab.VISUALIZER -> {
+                        SectionHeader("Stage Visibility", theme)
+                        SegmentedOptionRow(
+                            options = listOf(
+                                StageDisplayMode.VISUALIZER_AND_LYRICS to "Both",
+                                StageDisplayMode.VISUALIZER_ONLY to "Visualizer",
+                                StageDisplayMode.LYRICS_ONLY to "Lyrics"
+                            ),
+                            selected = preferences.displayMode,
+                            theme = theme,
+                            onSelect = { onUpdatePreferences(preferences.copy(displayMode = it)) }
+                        )
+
+                        SectionHeader("Visualizer Engine (Single Active)", theme)
+                        SegmentedOptionRow(
+                            options = listOf(
+                                VisualizerStyle.NCS_RADIAL to "NCS Sphere",
+                                VisualizerStyle.SPECTRUM_BARS to "Bars",
+                                VisualizerStyle.DUAL_MIRROR_WAVE to "Wave",
+                                VisualizerStyle.BORDER_PULSE to "Fluid Edge"
+                            ),
+                            selected = preferences.visualizerConfig.style,
+                            theme = theme,
+                            onSelect = { chosenStyle ->
+                                val nextFocus = if (
+                                    chosenStyle != VisualizerStyle.NCS_RADIAL &&
+                                    preferences.lyricFocusMode == LyricFocusMode.INSIDE_ROUND_VISUALIZER
+                                ) {
+                                    LyricFocusMode.SIMPMUSIC_DEPTH_BLUR
+                                } else {
+                                    preferences.lyricFocusMode
+                                }
                                 onUpdatePreferences(
-                                    preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(themeId = t.id))
+                                    preferences.copy(
+                                        lyricFocusMode = nextFocus,
+                                        visualizerConfig = preferences.visualizerConfig.copy(style = chosenStyle)
+                                    )
                                 )
                             }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text(t.displayName, color = theme.lyricActiveColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
-            // 5. Screen & Explicit AOD Customization
-            SectionHeader("Screen & Explicit AOD Settings", theme)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Keep Screen On", color = theme.lyricActiveColor, fontSize = 14.sp)
-                Switch(
-                    checked = preferences.keepScreenOn,
-                    onCheckedChange = { onUpdatePreferences(preferences.copy(keepScreenOn = it)) }
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("Border Overlay (Other Apps)", color = theme.lyricActiveColor, fontSize = 14.sp)
-                    Text(
-                        text = "Shows fluid border when LyricPulse is minimized/closed",
-                        color = theme.lyricInactiveColor,
-                        fontSize = 11.sp
-                    )
-                }
-                Switch(
-                    checked = borderOverlayEnabled,
-                    onCheckedChange = { enabled ->
-                        if (enabled && !platformBridge.hasOverlayPermission() && platformBridge.onRequestOverlayPermission != null) {
-                            platformBridge.onRequestOverlayPermission.invoke()
-                        } else {
-                            onSetBorderOverlay(enabled)
-                        }
-                    }
-                )
-            }
-            if (platformBridge.onToggleCustomAod != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Launch AOD on Screen Off", color = theme.lyricActiveColor, fontSize = 14.sp)
-                    Switch(
-                        checked = customAodEnabled,
-                        onCheckedChange = onSetCustomAod
-                    )
-                }
-            }
-            SegmentedOptionRow(
-                options = listOf(
-                    DisplayWindowMode.BORDERLESS_FULLSCREEN to "Fullscreen",
-                    DisplayWindowMode.WINDOWED to "Windowed",
-                    DisplayWindowMode.ALWAYS_ON_DISPLAY to "AOD Preview"
-                ),
-                selected = displayMode,
-                theme = theme,
-                onSelect = onSetDisplayWindowMode
-            )
-
-            // Explicit AOD Override Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("Customize AOD Explicitly", color = theme.lyricActiveColor, fontSize = 14.sp)
-                    Text(
-                        text = if (preferences.aodCustomSettings.useCustomSettings)
-                            "AOD uses dedicated overrides below"
-                        else
-                            "AOD inherits your active stage settings on OLED black",
-                        color = theme.lyricInactiveColor,
-                        fontSize = 11.sp
-                    )
-                }
-                Switch(
-                    checked = preferences.aodCustomSettings.useCustomSettings,
-                    onCheckedChange = { custom ->
-                        onUpdatePreferences(
-                            preferences.copy(
-                                aodCustomSettings = preferences.aodCustomSettings.copy(useCustomSettings = custom)
-                            )
                         )
-                    }
-                )
-            }
 
-            if (preferences.aodCustomSettings.useCustomSettings) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.04f))
-                        .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("AOD Display Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
-                    SegmentedOptionRow(
-                        options = listOf(
-                            StageDisplayMode.VISUALIZER_AND_LYRICS to "Both",
-                            StageDisplayMode.VISUALIZER_ONLY to "Visualizer",
-                            StageDisplayMode.LYRICS_ONLY to "Lyrics"
-                        ),
-                        selected = preferences.aodCustomSettings.displayMode,
-                        theme = theme,
-                        onSelect = {
-                            onUpdatePreferences(
-                                preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(displayMode = it))
-                            )
+                        if (isNcsSelected) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .border(1.dp, theme.primaryAccent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                SectionHeader("NCS Sphere Options", theme)
+                                Text("NCS Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        NcsVisualStyle.PARTICLE_MESH to "Particle Mesh",
+                                        NcsVisualStyle.SINGLE_FLUID_RING to "Fluid Bloom Ring"
+                                    ),
+                                    selected = preferences.visualizerConfig.ncsStyle,
+                                    theme = theme,
+                                    onSelect = { ncsStyle ->
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(ncsStyle = ncsStyle)
+                                            )
+                                        )
+                                    }
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Inside Circle Lyrics", color = theme.lyricActiveColor, fontSize = 14.sp)
+                                        Text(
+                                            text = "Keep lyrics sharp inside the circle and blurred outside",
+                                            color = theme.lyricInactiveColor,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = preferences.lyricFocusMode == LyricFocusMode.INSIDE_ROUND_VISUALIZER,
+                                        onCheckedChange = { enabled ->
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    lyricFocusMode = if (enabled) {
+                                                        LyricFocusMode.INSIDE_ROUND_VISUALIZER
+                                                    } else {
+                                                        LyricFocusMode.SIMPMUSIC_DEPTH_BLUR
+                                                    }
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = onStartStageReposition,
+                                        colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Drag / Pinch on Stage", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                                        centerX = 0.5f,
+                                                        centerY = 0.5f,
+                                                        scale = 1.0f
+                                                    )
+                                                )
+                                            )
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f))
+                                    ) {
+                                        Text("Recenter", color = theme.lyricActiveColor, fontSize = 12.sp)
+                                    }
+                                }
+
+                                SliderControl(
+                                    label = "Round Visualizer Size",
+                                    valueText = "${(preferences.visualizerConfig.scale * 100).roundToInt()}%",
+                                    value = preferences.visualizerConfig.scale,
+                                    range = 0.45f..1.85f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(scale = it))
+                                        )
+                                    }
+                                )
+                                SliderControl(
+                                    label = "Horizontal Position",
+                                    valueText = "${(preferences.visualizerConfig.centerX * 100).roundToInt()}%",
+                                    value = preferences.visualizerConfig.centerX,
+                                    range = 0.15f..0.85f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(centerX = it))
+                                        )
+                                    }
+                                )
+                                SliderControl(
+                                    label = "Vertical Position",
+                                    valueText = "${(preferences.visualizerConfig.centerY * 100).roundToInt()}%",
+                                    value = preferences.visualizerConfig.centerY,
+                                    range = 0.15f..0.85f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(centerY = it))
+                                        )
+                                    }
+                                )
+                            }
                         }
-                    )
-                    Text("AOD FPS", color = theme.lyricInactiveColor, fontSize = 12.sp)
-                    SegmentedOptionRow(
-                        options = TargetFps.entries.map { it to "${it.fps}" },
-                        selected = preferences.aodCustomSettings.targetFps,
-                        theme = theme,
-                        onSelect = {
-                            onUpdatePreferences(
-                                preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(targetFps = it))
-                            )
-                        }
-                    )
-                    Text("AOD Visualizer Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
-                    SegmentedOptionRow(
-                        options = listOf(
-                            VisualizerStyle.NCS_RADIAL to "NCS Sphere",
-                            VisualizerStyle.BORDER_PULSE to "Fluid Edge",
-                            VisualizerStyle.SPECTRUM_BARS to "Bars"
-                        ),
-                        selected = preferences.aodCustomSettings.visualizerStyle,
-                        theme = theme,
-                        onSelect = {
-                            onUpdatePreferences(
-                                preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(visualizerStyle = it))
-                            )
-                        }
-                    )
-                }
-            }
 
-            if (platformBridge.onRequestNotificationAccess != null || platformBridge.onRequestAudioCapture != null) {
-                SectionHeader("Device Integrations", theme)
-                if (platformBridge.onRequestNotificationAccess != null) {
-                    val hasAccess = platformBridge.hasNotificationAccess()
-                    Button(
-                        onClick = platformBridge.onRequestNotificationAccess,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (hasAccess) Color.White.copy(alpha = 0.12f) else theme.primaryAccent
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (hasAccess) "Now Playing Listener Active" else "Enable Now Playing Access",
-                            color = if (hasAccess) theme.lyricActiveColor else Color.Black,
-                            fontWeight = FontWeight.SemiBold
+                        Text("Audio Reactivity Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                        SegmentedOptionRow(
+                            options = listOf(
+                                VisualizerReactivityMode.ADAPTIVE_INTENSITY to "Adaptive (Beat)",
+                                VisualizerReactivityMode.FREQUENCY to "Frequency",
+                                VisualizerReactivityMode.HYBRID to "Audio Hybrid"
+                            ),
+                            selected = preferences.visualizerConfig.reactivityMode,
+                            theme = theme,
+                            onSelect = {
+                                onUpdatePreferences(
+                                    preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(reactivityMode = it))
+                                )
+                            }
                         )
-                    }
-                }
-                if (platformBridge.onRequestAudioCapture != null) {
-                    val captureOn = platformBridge.isAudioCaptureActive()
-                    Button(
-                        onClick = platformBridge.onRequestAudioCapture,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (captureOn) Color.White.copy(alpha = 0.12f) else theme.primaryAccent
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (captureOn) "Internal Audio Capture Active" else "Start Internal Audio Capture",
-                            color = if (captureOn) theme.lyricActiveColor else Color.Black,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
 
-            // 6. Track Lookup, Demo & Offline Library
-            SectionHeader("Track Lookup & Import", theme)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = searchTitle,
-                    onValueChange = { searchTitle = it },
-                    label = { Text("Song Title") },
-                    singleLine = true,
-                    colors = settingsFieldColors(theme),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = searchArtist,
-                    onValueChange = { searchArtist = it },
-                    label = { Text("Artist") },
-                    singleLine = true,
-                    colors = settingsFieldColors(theme),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { onSearchAndLoad(searchTitle, searchArtist) },
-                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Fetch Lyrics", color = Color.Black, fontWeight = FontWeight.SemiBold)
-                }
-                Button(
-                    onClick = onLoadDemoTrack,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Load Demo", color = theme.lyricActiveColor)
-                }
-            }
-
-            if (currentTrack != null) {
-                Button(
-                    onClick = onSaveCurrentTrack,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (currentTrack.savedLocally) "Saved Offline" else "Save Track & Offset Offline",
-                        color = theme.lyricActiveColor
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = rawImportText,
-                onValueChange = { rawImportText = it },
-                label = { Text("Paste LRC / Enhanced LRC / TTML") },
-                minLines = 3,
-                maxLines = 5,
-                colors = settingsFieldColors(theme),
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (rawImportText.isNotBlank()) {
-                Button(
-                    onClick = {
-                        onImportLyrics(
-                            searchTitle.ifBlank { "Imported Track" },
-                            searchArtist.ifBlank { "Unknown Artist" },
-                            rawImportText
-                        )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Parse & Load Lyrics", color = Color.Black, fontWeight = FontWeight.SemiBold)
-                }
-            }
-
-            if (savedLibrary.isNotEmpty()) {
-                SectionHeader("Saved Offline (${savedLibrary.size})", theme)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    savedLibrary.forEach { saved ->
+                        Text("Color Theme", color = theme.lyricInactiveColor, fontSize = 12.sp)
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.05f))
-                                .clickable { onSelectSavedTrack(saved) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            VisualizerThemes.all.forEach { t ->
+                                val selected = t.id == preferences.visualizerConfig.themeId
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) t.primaryAccent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
+                                        .border(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) t.primaryAccent else Color.White.copy(alpha = 0.12f),
+                                            shape = RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable {
+                                            onUpdatePreferences(
+                                                preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(themeId = t.id))
+                                            )
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(t.displayName, color = theme.lyricActiveColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                }
+                            }
+                        }
+
+                        Text("Resolution (FFT Bands)", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                        SegmentedOptionRow(
+                            options = listOf(32 to "32", 64 to "64", 128 to "128", 256 to "256"),
+                            selected = preferences.visualizerConfig.resolutionBands,
+                            theme = theme,
+                            onSelect = {
+                                onUpdatePreferences(
+                                    preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(resolutionBands = it))
+                                )
+                            }
+                        )
+
+                        SliderControl(
+                            label = "Strength",
+                            valueText = "${(preferences.visualizerConfig.strength * 100).roundToInt()}%",
+                            value = preferences.visualizerConfig.strength,
+                            range = 0.3f..2.5f,
+                            theme = theme,
+                            onValueChange = {
+                                onUpdatePreferences(
+                                    preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(strength = it))
+                                )
+                            }
+                        )
+
+                        SliderControl(
+                            label = "Bass Reactivity",
+                            valueText = "${(preferences.visualizerConfig.bassReactivity * 100).roundToInt()}%",
+                            value = preferences.visualizerConfig.bassReactivity,
+                            range = 0.5f..2.2f,
+                            theme = theme,
+                            onValueChange = {
+                                onUpdatePreferences(
+                                    preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(bassReactivity = it))
+                                )
+                            }
+                        )
+
+                        SliderControl(
+                            label = "Smoothing",
+                            valueText = "${(preferences.visualizerConfig.smoothing * 100).roundToInt()}%",
+                            value = preferences.visualizerConfig.smoothing,
+                            range = 0.1f..0.92f,
+                            theme = theme,
+                            onValueChange = {
+                                onUpdatePreferences(
+                                    preferences.copy(visualizerConfig = preferences.visualizerConfig.copy(smoothing = it))
+                                )
+                            }
+                        )
+                    }
+
+                    SettingsTab.LYRICS -> {
+                        SectionHeader("Lyric Effect & Blur Mode", theme)
+                        SegmentedOptionRow(
+                            options = listOf(
+                                LyricVisualStyle.LIQUID_CRYSTAL to "Liquid Crystal",
+                                LyricVisualStyle.DYNAMIC_RAISING to "Raising",
+                                LyricVisualStyle.CLASSIC_HIGHLIGHT to "Classic",
+                                LyricVisualStyle.POPPING_UP to "Pop-Up"
+                            ),
+                            selected = preferences.lyricStyle,
+                            theme = theme,
+                            onSelect = { onUpdatePreferences(preferences.copy(lyricStyle = it)) }
+                        )
+
+                        Text("Lyric Blur / Mask", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val blurOptions = listOf(
+                                Triple(LyricFocusMode.SIMPMUSIC_DEPTH_BLUR, "SimpMusic Blur", true),
+                                Triple(LyricFocusMode.INSIDE_ROUND_VISUALIZER, "Inside Round", isNcsSelected),
+                                Triple(LyricFocusMode.STANDARD, "Sharp All", true)
+                            )
+                            blurOptions.forEach { (mode, label, enabled) ->
+                                val isSelected = mode == preferences.lyricFocusMode && enabled
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .alpha(if (enabled) 1f else 0.40f)
+                                        .background(if (isSelected) theme.primaryAccent else Color.White.copy(alpha = 0.07f))
+                                        .clickable(enabled = enabled) {
+                                            onUpdatePreferences(preferences.copy(lyricFocusMode = mode))
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (isSelected) Color.Black else theme.lyricActiveColor,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            }
+                        }
+                        if (!isNcsSelected) {
+                            Text(
+                                text = "Select NCS Sphere in the Visualizer tab to enable Inside Round lyrics.",
+                                color = theme.lyricInactiveColor,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        SectionHeader("Background Layer", theme)
+                        SegmentedOptionRow(
+                            options = listOf(
+                                BackgroundStyle.SONG_ARTWORK_BLUR to "Song Art",
+                                BackgroundStyle.CUSTOM_IMAGE_OR_GIF to "GIF / Image",
+                                BackgroundStyle.THEME_GRADIENT to "Shader",
+                                BackgroundStyle.OLED_PURE_BLACK to "OLED Black"
+                            ),
+                            selected = preferences.backgroundStyle,
+                            theme = theme,
+                            onSelect = { onUpdatePreferences(preferences.copy(backgroundStyle = it)) }
+                        )
+
+                        if (preferences.backgroundStyle == BackgroundStyle.CUSTOM_IMAGE_OR_GIF) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = customBgUri,
+                                    onValueChange = { customBgUri = it },
+                                    label = { Text("Image or GIF URL / URI") },
+                                    singleLine = true,
+                                    colors = settingsFieldColors(theme),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                customBackgroundUri = customBgUri.trim().ifEmpty { null },
+                                                customBackgroundIsGif = customBgUri.lowercase().endsWith(".gif")
+                                            )
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent)
+                                ) {
+                                    Text("Apply", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        SectionHeader("Frame Rate (FPS)", theme)
+                        SegmentedOptionRow(
+                            options = TargetFps.entries.map { it to "${it.fps} FPS" },
+                            selected = preferences.targetFps,
+                            theme = theme,
+                            onSelect = { onUpdatePreferences(preferences.copy(targetFps = it)) }
+                        )
+                    }
+
+                    SettingsTab.SCREEN_AOD -> {
+                        SectionHeader("Screen & Window Mode", theme)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Text(saved.title, color = theme.lyricActiveColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                Text("${saved.artist} · ${saved.offsetMs}ms", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                            Text("Keep Screen On", color = theme.lyricActiveColor, fontSize = 14.sp)
+                            Switch(
+                                checked = preferences.keepScreenOn,
+                                onCheckedChange = { onUpdatePreferences(preferences.copy(keepScreenOn = it)) }
+                            )
+                        }
+                        SegmentedOptionRow(
+                            options = listOf(
+                                DisplayWindowMode.BORDERLESS_FULLSCREEN to "Fullscreen",
+                                DisplayWindowMode.WINDOWED to "Windowed",
+                                DisplayWindowMode.ALWAYS_ON_DISPLAY to "AOD Preview"
+                            ),
+                            selected = displayMode,
+                            theme = theme,
+                            onSelect = onSetDisplayWindowMode
+                        )
+
+                        SectionHeader("Background Overlay & AOD", theme)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Border Overlay (Other Apps)", color = theme.lyricActiveColor, fontSize = 14.sp)
+                                Text(
+                                    text = "Draws fluid border around screen when LyricPulse is closed/minimized",
+                                    color = theme.lyricInactiveColor,
+                                    fontSize = 11.sp
+                                )
                             }
-                            Text("Load", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Switch(
+                                checked = borderOverlayEnabled,
+                                onCheckedChange = { enabled ->
+                                    if (enabled && !platformBridge.hasOverlayPermission() && platformBridge.onRequestOverlayPermission != null) {
+                                        platformBridge.onRequestOverlayPermission.invoke()
+                                    } else {
+                                        onSetBorderOverlay(enabled)
+                                    }
+                                }
+                            )
+                        }
+
+                        if (platformBridge.onToggleCustomAod != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Launch AOD on Screen Off", color = theme.lyricActiveColor, fontSize = 14.sp)
+                                Switch(
+                                    checked = customAodEnabled,
+                                    onCheckedChange = onSetCustomAod
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Customize AOD Explicitly", color = theme.lyricActiveColor, fontSize = 14.sp)
+                                Text(
+                                    text = if (preferences.aodCustomSettings.useCustomSettings)
+                                        "AOD uses dedicated overrides below"
+                                    else
+                                        "AOD inherits your active stage settings on OLED black",
+                                    color = theme.lyricInactiveColor,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = preferences.aodCustomSettings.useCustomSettings,
+                                onCheckedChange = { custom ->
+                                    onUpdatePreferences(
+                                        preferences.copy(
+                                            aodCustomSettings = preferences.aodCustomSettings.copy(useCustomSettings = custom)
+                                        )
+                                    )
+                                }
+                            )
+                        }
+
+                        if (preferences.aodCustomSettings.useCustomSettings) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.04f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text("AOD Display Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        StageDisplayMode.VISUALIZER_AND_LYRICS to "Both",
+                                        StageDisplayMode.VISUALIZER_ONLY to "Visualizer",
+                                        StageDisplayMode.LYRICS_ONLY to "Lyrics"
+                                    ),
+                                    selected = preferences.aodCustomSettings.displayMode,
+                                    theme = theme,
+                                    onSelect = {
+                                        onUpdatePreferences(
+                                            preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(displayMode = it))
+                                        )
+                                    }
+                                )
+                                Text("AOD FPS", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = TargetFps.entries.map { it to "${it.fps}" },
+                                    selected = preferences.aodCustomSettings.targetFps,
+                                    theme = theme,
+                                    onSelect = {
+                                        onUpdatePreferences(
+                                            preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(targetFps = it))
+                                        )
+                                    }
+                                )
+                                Text("AOD Visualizer Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        VisualizerStyle.NCS_RADIAL to "NCS Sphere",
+                                        VisualizerStyle.BORDER_PULSE to "Fluid Edge",
+                                        VisualizerStyle.SPECTRUM_BARS to "Bars"
+                                    ),
+                                    selected = preferences.aodCustomSettings.visualizerStyle,
+                                    theme = theme,
+                                    onSelect = {
+                                        onUpdatePreferences(
+                                            preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(visualizerStyle = it))
+                                        )
+                                    }
+                                )
+                                if (preferences.aodCustomSettings.visualizerStyle == VisualizerStyle.NCS_RADIAL) {
+                                    Text("AOD NCS Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                    SegmentedOptionRow(
+                                        options = listOf(
+                                            NcsVisualStyle.PARTICLE_MESH to "Particle Mesh",
+                                            NcsVisualStyle.SINGLE_FLUID_RING to "Fluid Bloom Ring"
+                                        ),
+                                        selected = preferences.aodCustomSettings.ncsStyle,
+                                        theme = theme,
+                                        onSelect = {
+                                            onUpdatePreferences(
+                                                preferences.copy(aodCustomSettings = preferences.aodCustomSettings.copy(ncsStyle = it))
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (platformBridge.onRequestNotificationAccess != null || platformBridge.onRequestAudioCapture != null) {
+                            SectionHeader("Device Integrations", theme)
+                            if (platformBridge.onRequestNotificationAccess != null) {
+                                val hasAccess = platformBridge.hasNotificationAccess()
+                                Button(
+                                    onClick = platformBridge.onRequestNotificationAccess,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (hasAccess) Color.White.copy(alpha = 0.12f) else theme.primaryAccent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (hasAccess) "Now Playing Listener Active" else "Enable Now Playing Access",
+                                        color = if (hasAccess) theme.lyricActiveColor else Color.Black,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            if (platformBridge.onRequestAudioCapture != null) {
+                                val captureOn = platformBridge.isAudioCaptureActive()
+                                Button(
+                                    onClick = platformBridge.onRequestAudioCapture,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (captureOn) Color.White.copy(alpha = 0.12f) else theme.primaryAccent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (captureOn) "Internal Audio Capture Active" else "Start Internal Audio Capture",
+                                        color = if (captureOn) theme.lyricActiveColor else Color.Black,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = onResetSettings,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D).copy(alpha = 0.72f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Reset Settings to Defaults (0ms)", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    SettingsTab.LIBRARY -> {
+                        SectionHeader("Now Playing & Sync", theme)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onRefreshNowPlaying,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Refresh Now Playing", color = theme.lyricActiveColor, fontSize = 12.sp)
+                            }
+                            Button(
+                                onClick = onRefreshLyrics,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Refresh Lyrics", color = theme.lyricActiveColor, fontSize = 12.sp)
+                            }
+                        }
+
+                        SectionHeader("Track Lookup & Import", theme)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = searchTitle,
+                                onValueChange = { searchTitle = it },
+                                label = { Text("Song Title") },
+                                singleLine = true,
+                                colors = settingsFieldColors(theme),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = searchArtist,
+                                onValueChange = { searchArtist = it },
+                                label = { Text("Artist") },
+                                singleLine = true,
+                                colors = settingsFieldColors(theme),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onSearchAndLoad(searchTitle, searchArtist) },
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Fetch Lyrics", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = onLoadDemoTrack,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Load Demo", color = theme.lyricActiveColor)
+                            }
+                        }
+
+                        if (currentTrack != null) {
+                            Button(
+                                onClick = onSaveCurrentTrack,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (currentTrack.savedLocally) "Saved Offline" else "Save Track & Offset Offline",
+                                    color = theme.lyricActiveColor
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = rawImportText,
+                            onValueChange = { rawImportText = it },
+                            label = { Text("Paste LRC / Enhanced LRC / TTML") },
+                            minLines = 3,
+                            maxLines = 5,
+                            colors = settingsFieldColors(theme),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (rawImportText.isNotBlank()) {
+                            Button(
+                                onClick = {
+                                    onImportLyrics(
+                                        searchTitle.ifBlank { "Imported Track" },
+                                        searchArtist.ifBlank { "Unknown Artist" },
+                                        rawImportText
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = theme.primaryAccent),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Parse & Load Lyrics", color = Color.Black, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        if (savedLibrary.isNotEmpty()) {
+                            SectionHeader("Saved Offline (${savedLibrary.size})", theme)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                savedLibrary.forEach { saved ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color.White.copy(alpha = 0.05f))
+                                            .clickable { onSelectSavedTrack(saved) }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(saved.title, color = theme.lyricActiveColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                            Text("${saved.artist} · ${saved.offsetMs}ms", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                        }
+                                        Text("Load", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(16.dp))
             }
-
-            // Reset All Settings
-            Button(
-                onClick = onResetSettings,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D).copy(alpha = 0.72f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Reset Settings to Defaults (+100ms)", color = Color.White, fontWeight = FontWeight.SemiBold)
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }

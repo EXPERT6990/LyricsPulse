@@ -109,9 +109,9 @@ class ParserAndSyncTest {
             )
         )
 
-        fakeClockMs = 2_000L // +1000ms elapsed + 100ms default offset -> 2600ms effective
+        fakeClockMs = 2_000L // +1000ms elapsed + 0ms default offset -> 2500ms effective
         val snap1 = engine.emitCurrentSnapshot()
-        assertEquals(2_600L, snap1.effectivePositionMs)
+        assertEquals(2_500L, snap1.effectivePositionMs)
         assertEquals(0, snap1.activeLineIndex)
 
         engine.nudgeOffset(3_600L) // 2500 + 3600 = 6100ms -> line index 1

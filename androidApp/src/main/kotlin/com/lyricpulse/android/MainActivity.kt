@@ -65,12 +65,13 @@ class MainActivity : ComponentActivity() {
                     openOverlayPermissionSettings()
                     return
                 }
+                BorderOverlayService.setHostAppInForeground(true)
                 val startIntent = Intent(this@MainActivity, BorderOverlayService::class.java).apply {
                     action = BorderOverlayService.ACTION_START
-                    putExtra(BorderOverlayService.EXTRA_HIDE_WHILE_IN_APP, true)
                 }
                 ContextCompat.startForegroundService(this@MainActivity, startIntent)
             } else {
+                BorderOverlayService.setHostAppInForeground(false)
                 val stopIntent = Intent(this@MainActivity, BorderOverlayService::class.java).apply {
                     action = BorderOverlayService.ACTION_STOP
                 }
@@ -186,24 +187,17 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         AndroidNowPlayingHub.startListening()
         applySystemBarMode(displayModeFlow.value)
-        if (BorderOverlayService.isRunning) {
-            startService(
-                Intent(this, BorderOverlayService::class.java).apply {
-                    action = BorderOverlayService.ACTION_APP_FOREGROUND
-                }
-            )
-        }
+        BorderOverlayService.setHostAppInForeground(true)
     }
 
     override fun onPause() {
-        if (BorderOverlayService.isRunning) {
-            startService(
-                Intent(this, BorderOverlayService::class.java).apply {
-                    action = BorderOverlayService.ACTION_APP_BACKGROUND
-                }
-            )
-        }
+        BorderOverlayService.setHostAppInForeground(false)
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        BorderOverlayService.setHostAppInForeground(false)
+        super.onDestroy()
     }
 
     private fun applySystemBarMode(mode: DisplayWindowMode) {

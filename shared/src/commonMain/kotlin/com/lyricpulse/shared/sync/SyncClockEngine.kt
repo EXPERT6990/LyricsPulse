@@ -29,7 +29,7 @@ data class WordSyncProgress(
 
 data class SyncSnapshot(
     val effectivePositionMs: Long = 0L,
-    val offsetMs: Long = 100L,
+    val offsetMs: Long = 0L,
     val activeLineIndex: Int = -1,
     val activeLine: LyricLine? = null,
     val wordProgresses: List<WordSyncProgress> = emptyList(),
@@ -46,7 +46,7 @@ class SyncClockEngine(
 
     private var currentPlayback: PlaybackState = PlaybackState()
     private var currentTrack: LyricTrack? = null
-    private var currentOffsetMs: Long = 100L
+    private var currentOffsetMs: Long = 0L
     private var currentTargetFps: TargetFps = TargetFps.FPS_60
     private var tickerJob: Job? = null
 

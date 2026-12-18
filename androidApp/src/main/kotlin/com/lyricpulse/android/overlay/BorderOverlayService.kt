@@ -14,12 +14,15 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.SweepGradient
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.lyricpulse.android.audio.AndroidAudioHub
+import com.lyricpulse.android.data.AndroidPersistence
 import com.lyricpulse.android.media.AndroidNowPlayingHub
 import com.lyricpulse.shared.platform.AudioCaptureMode
 import kotlinx.coroutines.CoroutineScope
@@ -43,41 +46,59 @@ class BorderOverlayService : Service() {
     private var windowManager: WindowManager? = null
     private var overlayView: FluidBorderVisualizerView? = null
     private var renderJob: Job? = null
-    private var appInForeground: Boolean = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                isRunning = false
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            ACTION_APP_FOREGROUND -> {
-                appInForeground = true
-                overlayView?.visibility = View.GONE
-                return START_STICKY
-            }
-            ACTION_APP_BACKGROUND -> {
-                appInForeground = false
-                overlayView?.visibility = View.VISIBLE
-                return START_STICKY
-            }
-        }
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+        AndroidAudioHub.attachContext(applicationContext)
+        AndroidNowPlayingHub.attachContext(applicationContext)
+        AndroidNowPlayingHub.startListening()
+    }
 
-        if (!Settings.canDrawOverlays(this)) {
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP || !Settings.canDrawOverlays(this)) {
             isRunning = false
             stopSelf()
             return START_NOT_STICKY
         }
 
-        appInForeground = intent?.getBooleanExtra(EXTRA_HIDE_WHILE_IN_APP, false) == true
+        // If restarted by OS with null intent after task close, verify persisted preference
+        if (intent == null) {
+            val saved = runCatching {
+                AndroidPersistence.createPreferencesStore(applicationContext).loadStateSync()
+            }.getOrNull()
+            if (saved?.borderOverlayEnabled == false) {
+                isRunning = false
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            hostAppInForeground = false
+        }
+
         startForegroundNotification()
+        AndroidAudioHub.startCapture(32)
         attachOverlayIfNeeded()
-        overlayView?.visibility = if (appInForeground) View.GONE else View.VISIBLE
+        syncOverlayVisibility()
         isRunning = true
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        hostAppInForeground = false
+        syncOverlayVisibility()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    internal fun syncOverlayVisibility() {
+        val view = overlayView ?: return
+        val shouldHide = hostAppInForeground
+        val targetVis = if (shouldHide) View.GONE else View.VISIBLE
+        if (view.visibility != targetVis) {
+            view.visibility = targetVis
+            if (!shouldHide) view.invalidate()
+        }
     }
 
     private fun startForegroundNotification() {
@@ -113,7 +134,7 @@ class BorderOverlayService : Service() {
         windowManager = wm
 
         val view = FluidBorderVisualizerView(this).apply {
-            visibility = if (appInForeground) View.GONE else View.VISIBLE
+            visibility = if (hostAppInForeground) View.GONE else View.VISIBLE
         }
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
@@ -138,17 +159,19 @@ class BorderOverlayService : Service() {
         renderJob = serviceScope.launch {
             var phase = 0f
             while (isActive) {
-                if (!appInForeground) {
+                if (!hostAppInForeground) {
                     val frame = AndroidAudioHub.spectrumFlow.value
                     val playing = AndroidNowPlayingHub.playbackState.value.isPlaying
                     phase += 0.055f
 
-                    if (frame.captureMode == AudioCaptureMode.CADENCE_FALLBACK && playing) {
+                    if (frame.captureMode == AudioCaptureMode.CADENCE_FALLBACK) {
+                        val amp = if (playing) 0.65f else 0.24f
                         val synth = FloatArray(32) { i ->
                             val w = abs(sin(phase + (i * PI / 10.0))).toFloat()
-                            0.2f + w * 0.65f
+                            (if (playing) 0.22f else 0.12f) + w * amp
                         }
-                        view.updateSpectrum(synth, (0.35f + 0.45f * abs(sin(phase * 1.4f))).toFloat(), phase)
+                        val pulse = if (playing) (0.35f + 0.45f * abs(sin(phase * 1.4f))).toFloat() else 0.18f
+                        view.updateSpectrum(synth, pulse, phase)
                     } else {
                         view.updateSpectrum(frame.bands, frame.beatPulse, phase)
                     }
@@ -160,6 +183,7 @@ class BorderOverlayService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (activeInstance === this) activeInstance = null
         renderJob?.cancel()
         overlayView?.let { v ->
             runCatching { windowManager?.removeViewImmediate(v) }
@@ -189,9 +213,7 @@ class BorderOverlayService : Service() {
         }
 
         private val innerWavePath = Path()
-        private val filledEdgePath = Path().apply {
-            fillType = Path.FillType.EVEN_ODD
-        }
+        private val filledEdgePath = Path()
         private var bands: FloatArray = FloatArray(32)
         private var beatPulse: Float = 0f
         private var timePhase: Float = 0f
@@ -242,8 +264,7 @@ class BorderOverlayService : Service() {
             val maxReach = min(w, h) * (0.022f + beatPulse * 0.048f)
             val steps = 40
 
-            innerWavePath.reset()
-            // Top edge (left -> right)
+            innerWavePath.rewind()
             for (i in 0..steps) {
                 val t = i.toFloat() / steps
                 val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
@@ -253,7 +274,6 @@ class BorderOverlayService : Service() {
                 val y = c + cornerTaper * ripple * maxReach
                 if (i == 0) innerWavePath.moveTo(x, y) else innerWavePath.lineTo(x, y)
             }
-            // Right edge (top -> bottom)
             for (i in 1..steps) {
                 val t = i.toFloat() / steps
                 val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
@@ -261,7 +281,6 @@ class BorderOverlayService : Service() {
                 val ripple = (0.45f + 0.55f * cos(t * 9f - timePhase * 1.2f)) * mag
                 innerWavePath.lineTo(w - c - cornerTaper * ripple * maxReach, c + t * (h - c * 2f))
             }
-            // Bottom edge (right -> left)
             for (i in 1..steps) {
                 val t = i.toFloat() / steps
                 val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
@@ -269,7 +288,6 @@ class BorderOverlayService : Service() {
                 val ripple = (0.45f + 0.55f * sin(t * 9f + timePhase * 1.6f)) * mag
                 innerWavePath.lineTo((w - c) - t * (w - c * 2f), h - c - cornerTaper * ripple * maxReach)
             }
-            // Left edge (bottom -> top)
             for (i in 1 until steps) {
                 val t = i.toFloat() / steps
                 val cornerTaper = sin(t * PI.toFloat()).pow(0.45f)
@@ -279,20 +297,19 @@ class BorderOverlayService : Service() {
             }
             innerWavePath.close()
 
-            filledEdgePath.reset()
+            // Re-assert EVEN_ODD every draw after rewind so filled edge never inverts
+            filledEdgePath.rewind()
+            filledEdgePath.fillType = Path.FillType.EVEN_ODD
             filledEdgePath.addRect(0f, 0f, w, h, Path.Direction.CW)
             filledEdgePath.addPath(innerWavePath)
 
-            // 1. Soft inward bloom from wave crest
             outerBloomPaint.strokeWidth = d * (16f + beatPulse * 10f)
             outerBloomPaint.alpha = (75 + beatPulse * 95).toInt().coerceIn(60, 185)
             canvas.drawPath(innerWavePath, outerBloomPaint)
 
-            // 2. Filled fluid region anchored flush to all 4 screen borders (zero gap)
             edgeFillPaint.alpha = (170 + beatPulse * 65).toInt().coerceIn(150, 235)
             canvas.drawPath(filledEdgePath, edgeFillPaint)
 
-            // 3. Crisp inner crest bloom + highlight
             midBloomPaint.strokeWidth = d * (6f + beatPulse * 4f)
             midBloomPaint.alpha = (130 + beatPulse * 85).toInt().coerceIn(110, 225)
             canvas.drawPath(innerWavePath, midBloomPaint)
@@ -306,14 +323,26 @@ class BorderOverlayService : Service() {
     companion object {
         const val ACTION_START = "com.lyricpulse.android.ACTION_START_BORDER"
         const val ACTION_STOP = "com.lyricpulse.android.ACTION_STOP_BORDER"
-        const val ACTION_APP_FOREGROUND = "com.lyricpulse.android.ACTION_BORDER_APP_FOREGROUND"
-        const val ACTION_APP_BACKGROUND = "com.lyricpulse.android.ACTION_BORDER_APP_BACKGROUND"
-        const val EXTRA_HIDE_WHILE_IN_APP = "extra_hide_while_in_app"
         private const val CHANNEL_ID = "lyricpulse_border_overlay"
         private const val NOTIFICATION_ID = 3002
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        private var activeInstance: BorderOverlayService? = null
+
+        @Volatile
+        private var hostAppInForeground: Boolean = false
 
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        fun setHostAppInForeground(inForeground: Boolean) {
+            hostAppInForeground = inForeground
+            mainHandler.post {
+                activeInstance?.syncOverlayVisibility()
+            }
+        }
     }
 }

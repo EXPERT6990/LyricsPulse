@@ -392,8 +392,12 @@ fun LyricPulseStageScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
+                            val offsetLabel = when {
+                                syncSnapshot.offsetMs > 0L -> "+${syncSnapshot.offsetMs}ms"
+                                else -> "${syncSnapshot.offsetMs}ms"
+                            }
                             Text(
-                                text = "${currentTrack!!.artist} · ${effectivePreferences.targetFps.fps} FPS · +${syncSnapshot.offsetMs}ms",
+                                text = "${currentTrack!!.artist} · ${effectivePreferences.targetFps.fps} FPS · $offsetLabel",
                                 color = theme.lyricInactiveColor,
                                 fontSize = 12.sp,
                                 maxLines = 1
@@ -578,7 +582,7 @@ fun LyricPulseStageScreen(
                     platformBridge.onToggleCustomAod?.invoke(false)
                     clockEngine.setOffset(preferences.defaultLyricOffsetMs)
                     currentTrack = currentTrack?.copy(offsetMs = preferences.defaultLyricOffsetMs)
-                    statusMessage = "Settings reset to defaults (+100ms)"
+                    statusMessage = "Settings reset to defaults (0ms)"
                 },
                 onStartStageReposition = {
                     settingsOpen = false

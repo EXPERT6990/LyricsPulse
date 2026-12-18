@@ -44,6 +44,12 @@ enum class VisualizerStyle {
 }
 
 @Serializable
+enum class NcsVisualStyle {
+    PARTICLE_MESH,
+    SINGLE_FLUID_RING
+}
+
+@Serializable
 enum class VisualizerReactivityMode {
     ADAPTIVE_INTENSITY,
     FREQUENCY,
@@ -61,6 +67,7 @@ enum class BackgroundStyle {
 @Serializable
 data class VisualizerConfig(
     val style: VisualizerStyle = VisualizerStyle.NCS_RADIAL,
+    val ncsStyle: NcsVisualStyle = NcsVisualStyle.PARTICLE_MESH,
     val reactivityMode: VisualizerReactivityMode = VisualizerReactivityMode.ADAPTIVE_INTENSITY,
     val resolutionBands: Int = 64,
     val strength: Float = 1.0f,
@@ -82,6 +89,7 @@ data class AodCustomSettings(
     val useCustomSettings: Boolean = false,
     val displayMode: StageDisplayMode = StageDisplayMode.VISUALIZER_AND_LYRICS,
     val visualizerStyle: VisualizerStyle = VisualizerStyle.NCS_RADIAL,
+    val ncsStyle: NcsVisualStyle = NcsVisualStyle.PARTICLE_MESH,
     val lyricStyle: LyricVisualStyle = LyricVisualStyle.CLASSIC_HIGHLIGHT,
     val lyricFocusMode: LyricFocusMode = LyricFocusMode.SIMPMUSIC_DEPTH_BLUR,
     val themeId: String = "oled_monochrome",
@@ -100,22 +108,35 @@ data class StagePreferences(
     val customBackgroundIsGif: Boolean = false,
     val controlsAutoHideMs: Long = 3_000L,
     val keepScreenOn: Boolean = true,
-    val defaultLyricOffsetMs: Long = 100L,
+    val defaultLyricOffsetMs: Long = 0L,
     val visualizerConfig: VisualizerConfig = VisualizerConfig(),
     val aodCustomSettings: AodCustomSettings = AodCustomSettings()
 ) {
     fun resolveForStage(isAodMode: Boolean): StagePreferences {
-        if (!isAodMode || !aodCustomSettings.useCustomSettings) return this
-        return copy(
-            displayMode = aodCustomSettings.displayMode,
-            targetFps = aodCustomSettings.targetFps,
-            lyricStyle = aodCustomSettings.lyricStyle,
-            lyricFocusMode = aodCustomSettings.lyricFocusMode,
-            backgroundStyle = BackgroundStyle.OLED_PURE_BLACK,
-            visualizerConfig = visualizerConfig.copy(
-                style = aodCustomSettings.visualizerStyle,
-                themeId = aodCustomSettings.themeId
+        val base = if (!isAodMode || !aodCustomSettings.useCustomSettings) {
+            this
+        } else {
+            copy(
+                displayMode = aodCustomSettings.displayMode,
+                targetFps = aodCustomSettings.targetFps,
+                lyricStyle = aodCustomSettings.lyricStyle,
+                lyricFocusMode = aodCustomSettings.lyricFocusMode,
+                backgroundStyle = BackgroundStyle.OLED_PURE_BLACK,
+                visualizerConfig = visualizerConfig.copy(
+                    style = aodCustomSettings.visualizerStyle,
+                    ncsStyle = aodCustomSettings.ncsStyle,
+                    themeId = aodCustomSettings.themeId
+                )
             )
-        )
+        }
+        val effectiveFocus = if (
+            base.lyricFocusMode == LyricFocusMode.INSIDE_ROUND_VISUALIZER &&
+            base.visualizerConfig.style != VisualizerStyle.NCS_RADIAL
+        ) {
+            LyricFocusMode.SIMPMUSIC_DEPTH_BLUR
+        } else {
+            base.lyricFocusMode
+        }
+        return if (effectiveFocus != base.lyricFocusMode) base.copy(lyricFocusMode = effectiveFocus) else base
     }
 }

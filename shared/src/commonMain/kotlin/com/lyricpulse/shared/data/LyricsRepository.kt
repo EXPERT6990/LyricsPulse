@@ -84,7 +84,7 @@ class LyricsRepository(
         album: String? = null,
         durationMs: Long = 0L,
         forceRefresh: Boolean = false,
-        defaultOffsetMs: Long = 100L
+        defaultOffsetMs: Long = 0L
     ): Result<LyricTrack> = runCatching {
         val cacheKey = buildTrackKey(title, artist)
         val cached = cacheStore.getSavedTrack(cacheKey)
@@ -269,7 +269,7 @@ class LyricsRepository(
         dto: LrclibTrackDto,
         artworkUrl: String?,
         fallbackDurationMs: Long,
-        defaultOffsetMs: Long = 100L
+        defaultOffsetMs: Long = 0L
     ): LyricTrack {
         val duration = ((dto.duration ?: 0.0) * 1_000.0).toLong().takeIf { it > 0L } ?: fallbackDurationMs
         if (dto.instrumental) {
