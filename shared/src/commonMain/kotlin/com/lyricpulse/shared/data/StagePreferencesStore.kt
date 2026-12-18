@@ -56,12 +56,14 @@ class JsonFilePreferencesStore(
         }
     }
 
-    override suspend fun saveState(state: PersistedStageState) = withContext(Dispatchers.Default) {
-        mutex.withLock {
-            cachedState = state
-            runCatching {
-                val encoded = json.encodeToString(state)
-                writeTextFile(encoded)
+    override suspend fun saveState(state: PersistedStageState) {
+        withContext(Dispatchers.Default) {
+            mutex.withLock {
+                cachedState = state
+                runCatching {
+                    val encoded = json.encodeToString(state)
+                    writeTextFile(encoded)
+                }
             }
         }
     }
