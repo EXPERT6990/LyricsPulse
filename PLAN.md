@@ -73,10 +73,10 @@ We build **incrementally milestone by milestone**, pausing between steps to revi
   - Upgraded **Fluid Edge Bloom** visualizer & Screen Border Overlay to fill flush against all 4 screen borders with inward bloom.
   - Fixed persistent settings storage (`stage_preferences.json`), Border Overlay foreground/background sync, and **Inside Round Visualizer** active-line centering + radial blur masking.
   - Added **Google Rainbow** color theme, **+100ms** default sync offset, **Reset Settings**, **Refresh Lyrics**, **Refresh Now Playing**, **Explicit AOD Customization**, Android Adaptive **App Icon**, and working external **Play/Pause/Seek** controls.
-- [ ] **Milestone 4 — Windows & Linux Desktop Modules (`./windows` & `./linux`)** *(Next Step)*
-  - Windows SMTC + WASAPI Loopback + Idle AOD (`./windows`).
-  - Linux MPRIS2 + PipeWire/PulseAudio + Idle AOD (`./linux`).
-  - Shared Desktop Compose window manager (Windowed / Borderless Fullscreen / Idle AOD).
+- [x] **Milestone 4 — Windows & Linux Desktop Modules (`./windows` & `./linux`)** *(Ready for Desktop Testing)*
+  - Windows SMTC live session + transport controls, WASAPI Loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`) FFT, and `GetLastInputInfo` + `SetThreadExecutionState` Idle AOD (`./windows`).
+  - Linux MPRIS2 D-Bus listener + transport controls, PipeWire/PulseAudio monitor loopback (`parec`/`pw-record`) FFT, and X11/Wayland idle + ScreenSaver/systemd inhibit Idle AOD (`./linux`).
+  - Shared Desktop Compose window manager (`desktopApp`) supporting Windowed, Borderless Fullscreen, Idle-Triggered OLED AOD, persistent JSON storage, keyboard shortcuts (`F11` / `Esc`), and click-through Border Overlay window.
 - [ ] **Milestone 5 — Dynamic GPU Fluid Simulation Background & Visualizer *(Future Addition — Do Not Implement Yet)***
   - Low-GPU-overhead Navier-Stokes / curl-noise fluid simulation shader (AGSL on Android, SkSL/OpenGL on Desktop) inspired by the fluid simulation references in `./references/images*.jpeg`.
   - Audio-reactive dye emitters and vortex impulses driven by bass/beat intensity and frequency bands.

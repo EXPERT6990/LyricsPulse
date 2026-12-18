@@ -25,6 +25,9 @@ dependencies {
     implementation(projects.shared)
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.jna)
+    implementation(libs.jna.platform)
 }
 
 compose.desktop {
