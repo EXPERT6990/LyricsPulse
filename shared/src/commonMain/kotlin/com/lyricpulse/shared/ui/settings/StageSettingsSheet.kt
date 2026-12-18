@@ -49,6 +49,7 @@ import com.lyricpulse.shared.model.StagePreferences
 import com.lyricpulse.shared.model.TargetFps
 import com.lyricpulse.shared.model.VisualizerStyle
 import com.lyricpulse.shared.platform.DisplayWindowMode
+import com.lyricpulse.shared.platform.PlatformCapabilitiesBridge
 import com.lyricpulse.shared.ui.components.StageIcons
 import com.lyricpulse.shared.ui.theme.VisualizerTheme
 import com.lyricpulse.shared.ui.theme.VisualizerThemes
@@ -62,6 +63,7 @@ fun StageSettingsOverlay(
     savedLibrary: List<LyricTrack>,
     displayMode: DisplayWindowMode,
     borderOverlayEnabled: Boolean,
+    platformBridge: PlatformCapabilitiesBridge = PlatformCapabilitiesBridge(),
     onUpdatePreferences: (StagePreferences) -> Unit,
     onSearchAndLoad: (title: String, artist: String) -> Unit,
     onImportLyrics: (title: String, artist: String, rawText: String) -> Unit,
@@ -311,8 +313,31 @@ fun StageSettingsOverlay(
                 Text("Screen Border Overlay", color = theme.lyricActiveColor, fontSize = 14.sp)
                 Switch(
                     checked = borderOverlayEnabled,
-                    onCheckedChange = onSetBorderOverlay
+                    onCheckedChange = { enabled ->
+                        if (enabled && !platformBridge.hasOverlayPermission() && platformBridge.onRequestOverlayPermission != null) {
+                            platformBridge.onRequestOverlayPermission.invoke()
+                        } else {
+                            onSetBorderOverlay(enabled)
+                        }
+                    }
                 )
+            }
+            if (platformBridge.onToggleCustomAod != null) {
+                var aodEnabled by remember { mutableStateOf(platformBridge.isCustomAodEnabled()) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Custom Screen-Off AOD", color = theme.lyricActiveColor, fontSize = 14.sp)
+                    Switch(
+                        checked = aodEnabled,
+                        onCheckedChange = { enabled ->
+                            aodEnabled = enabled
+                            platformBridge.onToggleCustomAod.invoke(enabled)
+                        }
+                    )
+                }
             }
             SegmentedOptionRow(
                 options = listOf(
@@ -324,6 +349,42 @@ fun StageSettingsOverlay(
                 theme = theme,
                 onSelect = onSetDisplayWindowMode
             )
+
+            if (platformBridge.onRequestNotificationAccess != null || platformBridge.onRequestAudioCapture != null) {
+                SectionHeader("Device Integrations", theme)
+                if (platformBridge.onRequestNotificationAccess != null) {
+                    val hasAccess = platformBridge.hasNotificationAccess()
+                    Button(
+                        onClick = platformBridge.onRequestNotificationAccess,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hasAccess) Color.White.copy(alpha = 0.12f) else theme.primaryAccent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (hasAccess) "Now Playing Listener Active" else "Enable Now Playing Access",
+                            color = if (hasAccess) theme.lyricActiveColor else Color.Black,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                if (platformBridge.onRequestAudioCapture != null) {
+                    val captureOn = platformBridge.isAudioCaptureActive()
+                    Button(
+                        onClick = platformBridge.onRequestAudioCapture,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (captureOn) Color.White.copy(alpha = 0.12f) else theme.primaryAccent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (captureOn) "Internal Audio Capture Active" else "Start Internal Audio Capture",
+                            color = if (captureOn) theme.lyricActiveColor else Color.Black,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
 
             // 6. Track Lookup, Demo & Offline Library
             SectionHeader("Track Lookup & Import", theme)

@@ -76,3 +76,14 @@ interface PlatformDisplayController {
     fun setDisplayMode(mode: DisplayWindowMode)
     fun setBorderOverlayEnabled(enabled: Boolean)
 }
+
+data class PlatformCapabilitiesBridge(
+    val hasNotificationAccess: () -> Boolean = { true },
+    val hasOverlayPermission: () -> Boolean = { true },
+    val isAudioCaptureActive: () -> Boolean = { false },
+    val isCustomAodEnabled: () -> Boolean = { false },
+    val onRequestNotificationAccess: (() -> Unit)? = null,
+    val onRequestAudioCapture: (() -> Unit)? = null,
+    val onRequestOverlayPermission: (() -> Unit)? = null,
+    val onToggleCustomAod: ((Boolean) -> Unit)? = null
+)

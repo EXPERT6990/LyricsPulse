@@ -54,11 +54,12 @@ We build **incrementally milestone by milestone**, pausing between steps to revi
   - Borderless stage, tap-to-reveal auto-hiding settings overlay, display mode toggle (Visualizer / Lyrics / Both), and 45/60/90/120 FPS selection.
   - Skia/AGSL Liquid Crystal shader + Compose Canvas NCS radial, spectrum bars, dual wave, and border pulse visualizers with resolution, strength, bass, smoothing, and 5 theme controls.
   - SimpMusic-styled Liquid Crystal lyric renderer, Dynamic Raising / Classic / Popping-Up styles, and artwork/custom GIF-image/OLED-black background layer.
-- [ ] **Milestone 3 — Android Native Integration & Device Testing** *(Next Step)*
-  - `NotificationListenerService` + `MediaSessionManager` playback tracker.
-  - `AudioPlaybackCapture` (`MediaProjection`) + `Visualizer` FFT pipeline.
-  - Keep-Screen-On, Screen Border Overlay Service (`SYSTEM_ALERT_WINDOW`), and Custom OLED AOD (`ACTION_SCREEN_OFF` + `DreamService`).
-- [ ] **Milestone 4 — Windows & Linux Desktop Modules (`./windows` & `./linux`)**
+- [x] **Milestone 3 — Android Native Integration & Device Testing**
+  - `MainActivity` launcher entry, borderless immersive edge-to-edge mode, Keep-Screen-On, and permission flows.
+  - `NowPlayingNotificationListenerService` + `MediaSessionManager` live playback & timeline tracker.
+  - `AudioPlaybackCaptureService` (`MediaProjection`) + `Visualizer(0)` FFT pipeline + DRM cadence fallback.
+  - `BorderOverlayService` (`SYSTEM_ALERT_WINDOW`), `CustomAodActivity` (`ACTION_SCREEN_OFF`), and `LyricDreamService`.
+- [ ] **Milestone 4 — Windows & Linux Desktop Modules (`./windows` & `./linux`)** *(Next Step)*
   - Windows SMTC + WASAPI Loopback + Idle AOD (`./windows`).
   - Linux MPRIS2 + PipeWire/PulseAudio + Idle AOD (`./linux`).
   - Shared Desktop Compose window manager (Windowed / Borderless Fullscreen / Idle AOD).

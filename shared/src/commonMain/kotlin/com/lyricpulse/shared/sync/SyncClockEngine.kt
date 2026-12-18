@@ -197,9 +197,10 @@ class SyncClockEngine(
     }
 
     companion object {
-        fun defaultMonotonicMsProvider(): () -> Long {
-            val mark = TimeSource.Monotonic.markNow()
-            return { mark.elapsedNow().inWholeMilliseconds }
-        }
+        private val processStartMark = TimeSource.Monotonic.markNow()
+
+        fun currentMonotonicMs(): Long = processStartMark.elapsedNow().inWholeMilliseconds
+
+        fun defaultMonotonicMsProvider(): () -> Long = ::currentMonotonicMs
     }
 }

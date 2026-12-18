@@ -45,6 +45,7 @@ import com.lyricpulse.shared.model.StagePreferences
 import com.lyricpulse.shared.platform.AudioSpectrumCaptureProvider
 import com.lyricpulse.shared.platform.DisplayWindowMode
 import com.lyricpulse.shared.platform.NowPlayingProvider
+import com.lyricpulse.shared.platform.PlatformCapabilitiesBridge
 import com.lyricpulse.shared.platform.PlatformDisplayController
 import com.lyricpulse.shared.platform.PlaybackState
 import com.lyricpulse.shared.platform.SpectrumFrame
@@ -67,6 +68,8 @@ fun LyricPulseStageScreen(
     nowPlayingProvider: NowPlayingProvider? = null,
     audioSpectrumProvider: AudioSpectrumCaptureProvider? = null,
     displayController: PlatformDisplayController? = null,
+    platformBridge: PlatformCapabilitiesBridge = PlatformCapabilitiesBridge(),
+    forceAodMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -90,13 +93,25 @@ fun LyricPulseStageScreen(
 
     val displayMode by (displayController?.currentMode ?: remember { MutableStateFlow(DisplayWindowMode.BORDERLESS_FULLSCREEN) }).collectAsState()
     var localDisplayMode by remember { mutableStateOf(DisplayWindowMode.BORDERLESS_FULLSCREEN) }
-    val effectiveDisplayMode = if (displayController != null) displayMode else localDisplayMode
+    val effectiveDisplayMode = when {
+        forceAodMode -> DisplayWindowMode.ALWAYS_ON_DISPLAY
+        displayController != null -> displayMode
+        else -> localDisplayMode
+    }
     val isAodMode = effectiveDisplayMode == DisplayWindowMode.ALWAYS_ON_DISPLAY
 
     val externalSpectrum by (audioSpectrumProvider?.spectrumFlow ?: remember { MutableStateFlow(SpectrumFrame()) }).collectAsState()
     val syncSnapshot by clockEngine.snapshot.collectAsState()
 
     val theme = VisualizerThemes.byId(preferences.visualizerConfig.themeId)
+
+    LaunchedEffect(Unit) {
+        savedLibrary = lyricsRepository.getSavedLibrary()
+    }
+
+    LaunchedEffect(preferences.visualizerConfig.resolutionBands) {
+        audioSpectrumProvider?.startCapture(preferences.visualizerConfig.resolutionBands)
+    }
 
     // Keep-screen-on propagation
     LaunchedEffect(preferences.keepScreenOn) {
@@ -392,6 +407,7 @@ fun LyricPulseStageScreen(
                 savedLibrary = savedLibrary,
                 displayMode = effectiveDisplayMode,
                 borderOverlayEnabled = borderOverlayEnabled,
+                platformBridge = platformBridge,
                 onUpdatePreferences = { preferences = it },
                 onSearchAndLoad = { title, artist ->
                     scope.launch {
