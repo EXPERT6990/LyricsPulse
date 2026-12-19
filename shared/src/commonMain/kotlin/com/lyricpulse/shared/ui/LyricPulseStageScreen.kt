@@ -196,15 +196,30 @@ fun LyricPulseStageScreen(
         }
     }
 
-    LaunchedEffect(externalPlayback.title, externalPlayback.artist) {
+    val externalDurationBucket = if (externalPlayback.durationMs > 0L) {
+        externalPlayback.durationMs / 4_000L
+    } else {
+        0L
+    }
+    LaunchedEffect(externalPlayback.title, externalPlayback.artist, externalDurationBucket) {
         if (externalPlayback.hasActiveTrack) {
-            fetchAndApplyLyrics(
-                title = externalPlayback.title,
-                artist = externalPlayback.artist,
-                album = externalPlayback.album,
-                durationMs = externalPlayback.durationMs,
-                forceRefresh = false
-            )
+            val existing = currentTrack
+            val alreadyMatchedDuration = existing != null &&
+                existing.title.equals(externalPlayback.title, ignoreCase = true) &&
+                existing.artist.equals(externalPlayback.artist, ignoreCase = true) &&
+                externalPlayback.durationMs > 0L &&
+                existing.durationMs > 0L &&
+                kotlin.math.abs(existing.durationMs - externalPlayback.durationMs) <= 6_000L
+
+            if (!alreadyMatchedDuration) {
+                fetchAndApplyLyrics(
+                    title = externalPlayback.title,
+                    artist = externalPlayback.artist,
+                    album = externalPlayback.album,
+                    durationMs = externalPlayback.durationMs,
+                    forceRefresh = false
+                )
+            }
         }
     }
 
