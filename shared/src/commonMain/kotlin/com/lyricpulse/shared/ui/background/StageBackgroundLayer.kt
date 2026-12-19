@@ -24,6 +24,7 @@ fun StageBackgroundLayer(
     artworkUrl: String?,
     timeSec: Float,
     bassEnergy: Float,
+    overallIntensity: Float = bassEnergy,
     isAodMode: Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -33,18 +34,33 @@ fun StageBackgroundLayer(
     }
 
     val liquidController = rememberLiquidCrystalController()
+    val fluidController = rememberFluidBackgroundController()
+    val isFluidBg = preferences.backgroundStyle == BackgroundStyle.FLUID_SIMULATION
 
     Box(modifier = modifier.fillMaxSize().background(theme.canvasBackground)) {
-        // Base Liquid Crystal shader layer
+        // Base GPU shader layer (Curl-Vortex Fluid or Liquid Crystal)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val brush = liquidController.buildBrush(
-                size = size,
-                timeSec = timeSec,
-                bassEnergy = bassEnergy,
-                baseColor = theme.canvasBackground,
-                primaryColor = theme.primaryAccent,
-                secondaryColor = theme.secondaryAccent
-            )
+            val brush = if (isFluidBg) {
+                fluidController.buildBrush(
+                    size = size,
+                    timeSec = timeSec,
+                    bassEnergy = bassEnergy,
+                    overallIntensity = overallIntensity,
+                    baseColor = theme.canvasBackground,
+                    primaryColor = theme.primaryAccent,
+                    secondaryColor = theme.secondaryAccent,
+                    glowColor = theme.glowColor
+                )
+            } else {
+                liquidController.buildBrush(
+                    size = size,
+                    timeSec = timeSec,
+                    bassEnergy = bassEnergy,
+                    baseColor = theme.canvasBackground,
+                    primaryColor = theme.primaryAccent,
+                    secondaryColor = theme.secondaryAccent
+                )
+            }
             drawRect(brush = brush)
         }
 
@@ -76,7 +92,9 @@ fun StageBackgroundLayer(
                     )
                 }
             }
-            BackgroundStyle.THEME_GRADIENT, BackgroundStyle.OLED_PURE_BLACK -> Unit
+            BackgroundStyle.THEME_GRADIENT,
+            BackgroundStyle.OLED_PURE_BLACK,
+            BackgroundStyle.FLUID_SIMULATION -> Unit
         }
 
         // Contrast scrim ensuring crisp WCAG legibility for lyrics & visualizers
@@ -86,9 +104,9 @@ fun StageBackgroundLayer(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.52f),
-                            Color.Black.copy(alpha = 0.34f),
-                            Color.Black.copy(alpha = 0.64f)
+                            Color.Black.copy(alpha = if (isFluidBg) 0.42f else 0.52f),
+                            Color.Black.copy(alpha = if (isFluidBg) 0.24f else 0.34f),
+                            Color.Black.copy(alpha = if (isFluidBg) 0.52f else 0.64f)
                         )
                     )
                 )

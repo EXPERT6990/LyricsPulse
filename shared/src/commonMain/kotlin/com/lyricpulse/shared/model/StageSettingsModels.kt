@@ -41,7 +41,23 @@ enum class VisualizerStyle {
     NCS_RADIAL,
     SPECTRUM_BARS,
     DUAL_MIRROR_WAVE,
-    BORDER_PULSE
+    BORDER_PULSE,
+    FLUID_SIMULATION
+}
+
+@Serializable
+enum class FluidVisualPreset {
+    VORTEX_PLUMES,
+    GLOWING_TENDRILS,
+    PLASMA_SWIRL,
+    PRISM_BOKEH
+}
+
+@Serializable
+enum class FluidSimQuality(val gridWidth: Int, val gridHeight: Int, val label: String) {
+    ECO(48, 32, "Eco (Low Load)"),
+    BALANCED(68, 44, "Balanced"),
+    ULTRA(92, 60, "Ultra")
 }
 
 @Serializable
@@ -77,8 +93,20 @@ enum class BackgroundStyle {
     SONG_ARTWORK_BLUR,
     CUSTOM_IMAGE_OR_GIF,
     OLED_PURE_BLACK,
-    THEME_GRADIENT
+    THEME_GRADIENT,
+    FLUID_SIMULATION
 }
+
+@Serializable
+data class FluidSimConfig(
+    val preset: FluidVisualPreset = FluidVisualPreset.VORTEX_PLUMES,
+    val quality: FluidSimQuality = FluidSimQuality.BALANCED,
+    val vorticity: Float = 1.35f,
+    val dyeDecay: Float = 0.968f,
+    val bloomIntensity: Float = 1.15f,
+    val interactiveTouch: Boolean = true,
+    val prismBokehOverlay: Boolean = false
+)
 
 @Serializable
 data class EdgeVisualizerConfig(
@@ -106,7 +134,8 @@ data class VisualizerConfig(
     val centerX: Float = 0.5f,
     val centerY: Float = 0.5f,
     val scale: Float = 1.0f,
-    val edgeConfig: EdgeVisualizerConfig = EdgeVisualizerConfig()
+    val edgeConfig: EdgeVisualizerConfig = EdgeVisualizerConfig(),
+    val fluidConfig: FluidSimConfig = FluidSimConfig()
 ) {
     init {
         require(resolutionBands in 16..512) { "Resolution bands must be between 16 and 512." }

@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import com.lyricpulse.shared.model.BackgroundStyle
 import com.lyricpulse.shared.model.EdgeColorMode
 import com.lyricpulse.shared.model.EdgeVisualizerStyle
+import com.lyricpulse.shared.model.FluidSimQuality
+import com.lyricpulse.shared.model.FluidVisualPreset
 import com.lyricpulse.shared.model.LyricFocusMode
 import com.lyricpulse.shared.model.LyricTrack
 import com.lyricpulse.shared.model.LyricVisualStyle
@@ -195,10 +197,11 @@ fun StageSettingsOverlay(
                         SectionHeader("Visualizer Engine (Single Active)", theme)
                         SegmentedOptionRow(
                             options = listOf(
+                                VisualizerStyle.BORDER_PULSE to "Fluid Edge",
+                                VisualizerStyle.FLUID_SIMULATION to "Fluid Sim",
                                 VisualizerStyle.NCS_RADIAL to "NCS Sphere",
                                 VisualizerStyle.SPECTRUM_BARS to "Bars",
-                                VisualizerStyle.DUAL_MIRROR_WAVE to "Wave",
-                                VisualizerStyle.BORDER_PULSE to "Fluid Edge"
+                                VisualizerStyle.DUAL_MIRROR_WAVE to "Wave"
                             ),
                             selected = preferences.visualizerConfig.style,
                             theme = theme,
@@ -601,6 +604,160 @@ fun StageSettingsOverlay(
                             }
                         }
 
+                        if (preferences.visualizerConfig.style == VisualizerStyle.FLUID_SIMULATION) {
+                            val fc = preferences.visualizerConfig.fluidConfig
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .border(1.dp, theme.primaryAccent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SectionHeader("Fluid Simulation Options", theme)
+                                Text("Fluid Style Preset", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = listOf(
+                                        FluidVisualPreset.VORTEX_PLUMES to "Vortex Plumes",
+                                        FluidVisualPreset.GLOWING_TENDRILS to "Tendrils",
+                                        FluidVisualPreset.PLASMA_SWIRL to "Plasma Swirl",
+                                        FluidVisualPreset.PRISM_BOKEH to "Prism Bokeh"
+                                    ),
+                                    selected = fc.preset,
+                                    theme = theme,
+                                    onSelect = { preset ->
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    fluidConfig = fc.copy(preset = preset)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+
+                                Text("Simulation Grid Quality (CPU/GPU Load)", color = theme.lyricInactiveColor, fontSize = 12.sp)
+                                SegmentedOptionRow(
+                                    options = FluidSimQuality.entries.map { it to it.label },
+                                    selected = fc.quality,
+                                    theme = theme,
+                                    onSelect = { quality ->
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    fluidConfig = fc.copy(quality = quality)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Interactive Touch / Cursor Swirl", color = theme.lyricActiveColor, fontSize = 14.sp)
+                                        Text(
+                                            text = "Drag finger or mouse across the stage to swirl glowing fluid",
+                                            color = theme.lyricInactiveColor,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = fc.interactiveTouch,
+                                        onCheckedChange = { enabled ->
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                                        fluidConfig = fc.copy(interactiveTouch = enabled)
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text("Chromatic Prism Bokeh Layer", color = theme.lyricActiveColor, fontSize = 14.sp)
+                                        Text(
+                                            text = "Adds audio-reactive rainbow square bokeh sparkles over any preset",
+                                            color = theme.lyricInactiveColor,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    Switch(
+                                        checked = fc.prismBokehOverlay || fc.preset == FluidVisualPreset.PRISM_BOKEH,
+                                        onCheckedChange = { enabled ->
+                                            onUpdatePreferences(
+                                                preferences.copy(
+                                                    visualizerConfig = preferences.visualizerConfig.copy(
+                                                        fluidConfig = fc.copy(prismBokehOverlay = enabled)
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+
+                                SliderControl(
+                                    label = "Vortex Curl (Vorticity)",
+                                    valueText = "${(fc.vorticity * 100).roundToInt()}%",
+                                    value = fc.vorticity,
+                                    range = 0.2f..2.5f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    fluidConfig = fc.copy(vorticity = it)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+                                SliderControl(
+                                    label = "Fluid Trail Persistence",
+                                    valueText = "${(fc.dyeDecay * 100).roundToInt()}%",
+                                    value = fc.dyeDecay,
+                                    range = 0.90f..0.992f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    fluidConfig = fc.copy(dyeDecay = it)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+                                SliderControl(
+                                    label = "Fluid Bloom Glow",
+                                    valueText = "${(fc.bloomIntensity * 100).roundToInt()}%",
+                                    value = fc.bloomIntensity,
+                                    range = 0.5f..1.85f,
+                                    theme = theme,
+                                    onValueChange = {
+                                        onUpdatePreferences(
+                                            preferences.copy(
+                                                visualizerConfig = preferences.visualizerConfig.copy(
+                                                    fluidConfig = fc.copy(bloomIntensity = it)
+                                                )
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
                         Text("Audio Reactivity Mode", color = theme.lyricInactiveColor, fontSize = 12.sp)
                         SegmentedOptionRow(
                             options = listOf(
@@ -755,6 +912,7 @@ fun StageSettingsOverlay(
                         SegmentedOptionRow(
                             options = listOf(
                                 BackgroundStyle.SONG_ARTWORK_BLUR to "Song Art",
+                                BackgroundStyle.FLUID_SIMULATION to "Fluid Shader",
                                 BackgroundStyle.CUSTOM_IMAGE_OR_GIF to "GIF / Image",
                                 BackgroundStyle.THEME_GRADIENT to "Shader",
                                 BackgroundStyle.OLED_PURE_BLACK to "OLED Black"
@@ -934,8 +1092,9 @@ fun StageSettingsOverlay(
                                 Text("AOD Visualizer Style", color = theme.lyricInactiveColor, fontSize = 12.sp)
                                 SegmentedOptionRow(
                                     options = listOf(
-                                        VisualizerStyle.NCS_RADIAL to "NCS Sphere",
                                         VisualizerStyle.BORDER_PULSE to "Fluid Edge",
+                                        VisualizerStyle.FLUID_SIMULATION to "Fluid Sim",
+                                        VisualizerStyle.NCS_RADIAL to "NCS Sphere",
                                         VisualizerStyle.SPECTRUM_BARS to "Bars"
                                     ),
                                     selected = preferences.aodCustomSettings.visualizerStyle,

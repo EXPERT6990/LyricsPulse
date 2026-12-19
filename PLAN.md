@@ -77,7 +77,7 @@ We build **incrementally milestone by milestone**, pausing between steps to revi
   - Windows SMTC live session + transport controls, WASAPI Loopback (`AUDCLNT_STREAMFLAGS_LOOPBACK`) FFT, and `GetLastInputInfo` + `SetThreadExecutionState` Idle AOD (`./windows`).
   - Linux MPRIS2 D-Bus listener + transport controls, PipeWire/PulseAudio monitor loopback (`parec`/`pw-record`) FFT, and X11/Wayland idle + ScreenSaver/systemd inhibit Idle AOD (`./linux`).
   - Shared Desktop Compose window manager (`desktopApp`) supporting Windowed, Borderless Fullscreen, Idle-Triggered OLED AOD, persistent JSON storage, keyboard shortcuts (`F11` / `Esc`), and click-through Border Overlay window.
-- [ ] **Milestone 5 — Dynamic GPU Fluid Simulation Background & Visualizer *(Future Addition — Do Not Implement Yet)***
-  - Low-GPU-overhead Navier-Stokes / curl-noise fluid simulation shader (AGSL on Android, SkSL/OpenGL on Desktop) inspired by the fluid simulation references in `./references/images*.jpeg`.
-  - Audio-reactive dye emitters and vortex impulses driven by bass/beat intensity and frequency bands.
-  - GPU/CPU optimization pass (downsampled offscreen velocity/pressure render targets, half-precision FBOs, frame-budget guardrails) so effects run smoothly without heavy GPU load.
+- [x] **Milestone 5 — Dynamic GPU Fluid Simulation Background & Visualizer + GPU/CPU Optimization** *(Ready for Android & Desktop Testing)*
+  - Lightweight 2D Navier-Stokes Eulerian fluid solver (`FluidSimulationSolver`, zero-allocation array pipeline, selectable Eco `48x32` / Balanced `68x44` / Ultra `92x60` grids, hardware bilinear GPU upscaling via `FluidPixelSurface`) with interactive stage touch/cursor swirl injection and 4 reference-inspired presets (**Vortex Plumes**, **Glowing Tendrils**, **Plasma Swirl**, **Prism Bokeh**).
+  - GPU Curl-Vortex Fluid Background Shader (`BackgroundStyle.FLUID_SIMULATION` via AGSL on Android 13+ / SkSL on Desktop) driven by bass & overall intensity.
+  - Zero-allocation optimization pass across `VisualizerDspProcessor` (double-buffered outputs), `Radix2Fft` (cached Hann window & zero-slice accumulation), `SyncClockEngine`, Desktop Skia uniform reuse, and `VisualizerCanvas` pooled `Path`/wave buffers.

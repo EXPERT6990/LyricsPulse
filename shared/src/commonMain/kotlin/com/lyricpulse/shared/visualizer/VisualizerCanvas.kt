@@ -3,11 +3,12 @@ package com.lyricpulse.shared.visualizer
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -15,17 +16,51 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import com.lyricpulse.shared.model.EdgeVisualizerStyle
+import com.lyricpulse.shared.model.FluidSimQuality
+import com.lyricpulse.shared.model.FluidVisualPreset
 import com.lyricpulse.shared.model.NcsVisualStyle
 import com.lyricpulse.shared.model.VisualizerConfig
 import com.lyricpulse.shared.model.VisualizerReactivityMode
 import com.lyricpulse.shared.model.VisualizerStyle
 import com.lyricpulse.shared.ui.theme.VisualizerTheme
+import com.lyricpulse.shared.ui.theme.VisualizerThemes
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+
+/**
+ * Pooled reusable Path and FloatArray buffers to avoid per-frame allocations at 60-120 FPS.
+ */
+private class VisualizerRenderCache {
+    val pathA = Path()
+    val pathB = Path()
+    val pathC = Path()
+    val pathD = Path()
+    val pathE = Path()
+
+    private var waveCap = 0
+    var topWave = FloatArray(45)
+    var rightWave = FloatArray(45)
+    var bottomWave = FloatArray(45)
+    var leftWave = FloatArray(45)
+
+    var lastFluidStepTimeSec: Float = -1f
+    var lastInteractionTick: Long = -1L
+
+    fun ensureWaveCapacity(size: Int) {
+        if (waveCap >= size) return
+        waveCap = size
+        topWave = FloatArray(size)
+        rightWave = FloatArray(size)
+        bottomWave = FloatArray(size)
+        leftWave = FloatArray(size)
+    }
+}
 
 @Composable
 fun VisualizerCanvas(
@@ -33,8 +68,46 @@ fun VisualizerCanvas(
     config: VisualizerConfig,
     theme: VisualizerTheme,
     timeSec: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fluidSolver: FluidSimulationSolver? = null,
+    isPlaying: Boolean = true,
+    isAodMode: Boolean = false,
+    interactionTick: Long = 0L
 ) {
+    val cache = remember { VisualizerRenderCache() }
+    val activeSolver = fluidSolver ?: remember { FluidSimulationSolver() }
+    val effectiveFluidQuality = if (isAodMode) FluidSimQuality.ECO else config.fluidConfig.quality
+    val fluidSurface = rememberFluidPixelSurface(
+        initialWidth = effectiveFluidQuality.gridWidth,
+        initialHeight = effectiveFluidQuality.gridHeight
+    )
+
+    if (config.style == VisualizerStyle.FLUID_SIMULATION) {
+        activeSolver.resizeIfNeeded(effectiveFluidQuality.gridWidth, effectiveFluidQuality.gridHeight)
+        fluidSurface.ensureSize(activeSolver.width, activeSolver.height)
+
+        val prevT = cache.lastFluidStepTimeSec
+        val dt = if (prevT < 0f) 0.016f else (timeSec - prevT)
+        val interacted = interactionTick != cache.lastInteractionTick
+        if (prevT < 0f || abs(dt) > 0.0005f || interacted) {
+            cache.lastFluidStepTimeSec = timeSec
+            cache.lastInteractionTick = interactionTick
+            val stepDt = if (dt in 0.002f..0.08f) dt else 0.016f
+            activeSolver.step(
+                dtSec = stepDt,
+                timeSec = timeSec,
+                spectrum = spectrum,
+                config = config.fluidConfig,
+                palette = theme.accentGradientColors,
+                strength = config.strength,
+                bassReactivity = config.bassReactivity,
+                isPlaying = isPlaying || interacted,
+                isAodMode = isAodMode
+            )
+            fluidSurface.uploadArgb(activeSolver.pixels)
+        }
+    }
+
     Canvas(modifier = modifier.fillMaxSize()) {
         when (config.style) {
             VisualizerStyle.NCS_RADIAL -> when (config.ncsStyle) {
@@ -42,13 +115,15 @@ fun VisualizerCanvas(
                     spectrum = spectrum,
                     config = config,
                     theme = theme,
-                    timeSec = timeSec
+                    timeSec = timeSec,
+                    cache = cache
                 )
                 NcsVisualStyle.SINGLE_FLUID_RING -> drawNcsFluidBloomRing(
                     spectrum = spectrum,
                     config = config,
                     theme = theme,
-                    timeSec = timeSec
+                    timeSec = timeSec,
+                    cache = cache
                 )
             }
             VisualizerStyle.SPECTRUM_BARS -> drawSpectrumBars(
@@ -59,13 +134,23 @@ fun VisualizerCanvas(
             VisualizerStyle.DUAL_MIRROR_WAVE -> drawDualMirrorWave(
                 spectrum = spectrum,
                 config = config,
-                theme = theme
+                theme = theme,
+                cache = cache
             )
             VisualizerStyle.BORDER_PULSE -> drawFluidEdgeBloom(
                 spectrum = spectrum,
                 config = config,
                 theme = theme,
-                timeSec = timeSec
+                timeSec = timeSec,
+                cache = cache
+            )
+            VisualizerStyle.FLUID_SIMULATION -> drawFluidSimulationVisualizer(
+                fluidSurface = fluidSurface,
+                spectrum = spectrum,
+                config = config,
+                theme = theme,
+                timeSec = timeSec,
+                isAodMode = isAodMode
             )
         }
     }
@@ -103,11 +188,108 @@ private fun computeNcsReactivity(
     }
 }
 
+private fun DrawScope.drawFluidSimulationVisualizer(
+    fluidSurface: FluidPixelSurface,
+    spectrum: ProcessedSpectrum,
+    config: VisualizerConfig,
+    theme: VisualizerTheme,
+    timeSec: Float,
+    isAodMode: Boolean
+) {
+    val w = size.width.toInt()
+    val h = size.height.toInt()
+    if (w <= 0 || h <= 0) return
+
+    val fc = config.fluidConfig
+    val glowAlpha = (0.76f + spectrum.overallIntensity * 0.22f).coerceIn(0.55f, 1f)
+    fluidSurface.drawUpscaled(
+        drawScope = this,
+        dstWidth = w,
+        dstHeight = h,
+        alpha = glowAlpha,
+        blendMode = BlendMode.Plus
+    )
+
+    // Subtle emitter flare accents for Glowing Tendrils preset
+    if (fc.preset == FluidVisualPreset.GLOWING_TENDRILS && !isAodMode) {
+        val palette = theme.accentGradientColors
+        val count = 5
+        val energy = (spectrum.overallIntensity * 0.65f + spectrum.beatPulse * 0.55f).coerceIn(0.1f, 1.5f)
+        val phaseBase = timeSec * (0.65f + energy * 0.45f)
+        val minDim = min(size.width, size.height)
+        for (i in 0 until count) {
+            val p = phaseBase * (0.8f + i * 0.14f) + i * (2f * PI.toFloat() / count)
+            val cx = (0.5f + 0.34f * cos(p * 1.1f + sin(p * 0.5f))) * size.width
+            val cy = (0.5f + 0.34f * sin(p * 0.9f - cos(p * 0.6f))) * size.height
+            val rad = minDim * (0.032f + spectrum.bands[(i * spectrum.bands.size / count).coerceIn(0, spectrum.bands.lastIndex)] * 0.042f)
+            val col = palette[i % palette.size]
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.85f),
+                        col.copy(alpha = 0.55f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, cy),
+                    radius = rad
+                ),
+                center = Offset(cx, cy),
+                radius = rad,
+                blendMode = BlendMode.Plus
+            )
+        }
+    }
+
+    // Chromatic rounded-square prism bokeh overlay
+    if ((fc.preset == FluidVisualPreset.PRISM_BOKEH || fc.prismBokehOverlay) && !isAodMode) {
+        val bokehCount = 24
+        val minDim = min(size.width, size.height)
+        val energy = (spectrum.midEnergy * 0.55f + spectrum.trebleEnergy * 0.65f + spectrum.beatPulse * 0.40f)
+            .coerceIn(0.12f, 1.6f)
+        val bands = spectrum.bands
+        for (i in 0 until bokehCount) {
+            val norm = i.toFloat() / bokehCount
+            val bMag = bands[(norm * (bands.size - 1)).toInt().coerceIn(0, bands.lastIndex)]
+            if (bMag < 0.10f && energy < 0.25f) continue
+
+            val orbit = timeSec * (0.35f + (i % 4) * 0.14f) + i * 1.37f
+            val rx = 0.5f + 0.40f * cos(orbit + sin(orbit * 0.6f))
+            val ry = 0.5f + 0.42f * sin(orbit * 0.85f - cos(orbit * 0.45f))
+            val x = rx * size.width
+            val y = ry * size.height
+            val cellSize = minDim * (0.018f + (i % 3) * 0.008f + bMag * 0.018f)
+            val hue = ((timeSec * 48f + i * 27f) % 360f + 360f) % 360f
+            val col = Color.hsv(hue, 0.92f, 1f)
+            val alpha = (0.18f + bMag * 0.48f + energy * 0.16f).coerceIn(0.08f, 0.72f)
+            val corner = CornerRadius(cellSize * 0.26f, cellSize * 0.26f)
+            val shift = 2.2f * density
+
+            drawRoundRect(
+                color = Color(0xFFFF3366).copy(alpha = alpha * 0.45f),
+                topLeft = Offset(x - cellSize * 0.5f - shift, y - cellSize * 0.5f),
+                size = Size(cellSize, cellSize),
+                cornerRadius = corner,
+                style = Stroke(width = 1.6f * density),
+                blendMode = BlendMode.Plus
+            )
+            drawRoundRect(
+                color = col.copy(alpha = alpha),
+                topLeft = Offset(x - cellSize * 0.5f + shift * 0.5f, y - cellSize * 0.5f),
+                size = Size(cellSize, cellSize),
+                cornerRadius = corner,
+                style = Stroke(width = 2.0f * density),
+                blendMode = BlendMode.Plus
+            )
+        }
+    }
+}
+
 private fun DrawScope.drawNcsParticleSphere(
     spectrum: ProcessedSpectrum,
     config: VisualizerConfig,
     theme: VisualizerTheme,
-    timeSec: Float
+    timeSec: Float,
+    cache: VisualizerRenderCache
 ) {
     val center = Offset(
         x = size.width * config.centerX.coerceIn(0.1f, 0.9f),
@@ -122,7 +304,6 @@ private fun DrawScope.drawNcsParticleSphere(
         config.glowIntensity.coerceIn(0.2f, 1.5f)
     val palette = theme.accentGradientColors
 
-    // Soft outer bloom halo
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
@@ -141,8 +322,7 @@ private fun DrawScope.drawNcsParticleSphere(
     val bandCount = bands.size.coerceAtLeast(16)
     val ringPoints = 96
 
-    // Outer continuous deformed waveform ring (bloom passes + crisp rim)
-    val outerPath = Path()
+    val outerPath = cache.pathA.apply { rewind() }
     for (i in 0..ringPoints) {
         val t = i.toFloat() / ringPoints.toFloat()
         val angle = t * 2f * PI.toFloat() - (PI.toFloat() / 2f)
@@ -177,7 +357,6 @@ private fun DrawScope.drawNcsParticleSphere(
         style = Stroke(width = 2.4f * density, join = StrokeJoin.Round)
     )
 
-    // Concentric 3D dotted particle-mesh curves inside the sphere
     val layers = 14
     val dotsPerLayer = 68
     for (layer in 1..layers) {
@@ -216,15 +395,12 @@ private fun DrawScope.drawNcsParticleSphere(
     }
 }
 
-/**
- * Single fluid-ring NCS visualizer inspired by swirling luminous fluid dye/plasma ribbons.
- * Keeps the interior clean & unobstructed so inside-circle lyrics stay sharp and legible.
- */
 private fun DrawScope.drawNcsFluidBloomRing(
     spectrum: ProcessedSpectrum,
     config: VisualizerConfig,
     theme: VisualizerTheme,
-    timeSec: Float
+    timeSec: Float,
+    cache: VisualizerRenderCache
 ) {
     val center = Offset(
         x = size.width * config.centerX.coerceIn(0.1f, 0.9f),
@@ -239,7 +415,6 @@ private fun DrawScope.drawNcsFluidBloomRing(
     val palette = theme.accentGradientColors
     val reversedPalette = palette.reversed()
 
-    // Subtle dark scrim inside the ring so lyrics inside the circle pop cleanly against busy artwork
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
@@ -254,7 +429,6 @@ private fun DrawScope.drawNcsFluidBloomRing(
         radius = baseRadius * 0.92f
     )
 
-    // Wide atmospheric perimeter bloom (ring aura outside the lyric core)
     drawCircle(
         brush = Brush.radialGradient(
             0.0f to Color.Transparent,
@@ -273,13 +447,14 @@ private fun DrawScope.drawNcsFluidBloomRing(
     val bandCount = bands.size.coerceAtLeast(16)
     val ringPoints = 108
 
-    fun buildCurlRingPath(
+    fun fillCurlRingPath(
+        path: Path,
         radiusMul: Float,
         phaseOffset: Float,
         curlSpeed: Float,
         turbulence: Float
     ): Path {
-        val path = Path()
+        path.rewind()
         for (i in 0..ringPoints) {
             val t = i.toFloat() / ringPoints.toFloat()
             val angle = t * 2f * PI.toFloat() - (PI.toFloat() / 2f)
@@ -292,7 +467,6 @@ private fun DrawScope.drawNcsFluidBloomRing(
             val curl3 = sin(angle * 8f + timeSec * (curlSpeed * 1.7f) - phaseOffset)
             val swirl = (curl1 * 0.52f + curl2 * 0.32f + curl3 * 0.16f) * turbulence * (0.45f + energyDrive)
 
-            // Push deformation outward from 0.96R so it never collapses onto the lyrics
             val radialDisp = (mag * reactivity.bandDeformScale * 0.85f) + swirl
             val r = baseRadius * (radiusMul + radialDisp.coerceAtLeast(-0.04f))
             val x = center.x + cos(angle) * r
@@ -306,11 +480,10 @@ private fun DrawScope.drawNcsFluidBloomRing(
     val primaryBrush = Brush.sweepGradient(colors = palette, center = center)
     val secondaryBrush = Brush.sweepGradient(colors = reversedPalette, center = center)
 
-    val fluidStreamOuter = buildCurlRingPath(radiusMul = 1.04f, phaseOffset = 0.0f, curlSpeed = 1.85f, turbulence = 0.085f)
-    val fluidStreamMid = buildCurlRingPath(radiusMul = 1.00f, phaseOffset = 2.1f, curlSpeed = -2.25f, turbulence = 0.068f)
-    val fluidCoreRim = buildCurlRingPath(radiusMul = 0.97f, phaseOffset = 4.2f, curlSpeed = 2.65f, turbulence = 0.036f)
+    val fluidStreamOuter = fillCurlRingPath(cache.pathA, radiusMul = 1.04f, phaseOffset = 0.0f, curlSpeed = 1.85f, turbulence = 0.085f)
+    val fluidStreamMid = fillCurlRingPath(cache.pathB, radiusMul = 1.00f, phaseOffset = 2.1f, curlSpeed = -2.25f, turbulence = 0.068f)
+    val fluidCoreRim = fillCurlRingPath(cache.pathC, radiusMul = 0.97f, phaseOffset = 4.2f, curlSpeed = 2.65f, turbulence = 0.036f)
 
-    // Layer 1: Wide outer fluid dye bloom
     drawPath(
         path = fluidStreamOuter,
         brush = primaryBrush,
@@ -319,7 +492,6 @@ private fun DrawScope.drawNcsFluidBloomRing(
         blendMode = BlendMode.Plus
     )
 
-    // Layer 2: Swirling counter-rotating secondary plasma ribbon
     drawPath(
         path = fluidStreamMid,
         brush = secondaryBrush,
@@ -328,7 +500,6 @@ private fun DrawScope.drawNcsFluidBloomRing(
         blendMode = BlendMode.Plus
     )
 
-    // Layer 3: High-luminance primary fluid stream
     drawPath(
         path = fluidStreamOuter,
         brush = primaryBrush,
@@ -337,12 +508,12 @@ private fun DrawScope.drawNcsFluidBloomRing(
         blendMode = BlendMode.Plus
     )
 
-    // Layer 4: Orbiting glowing fluid tendrils / comets hugging the outer circle border
     val wispCount = 5
+    val wispPath = cache.pathD
     for (w in 0 until wispCount) {
         val baseAngle = (w.toFloat() / wispCount) * 2f * PI.toFloat() + timeSec * (0.65f + (w % 2) * 0.35f)
         val arcSpan = 0.65f + 0.35f * energyDrive
-        val wispPath = Path()
+        wispPath.rewind()
         val segments = 14
         val wispColor = palette[w % palette.size]
         var headOffset = center
@@ -380,7 +551,6 @@ private fun DrawScope.drawNcsFluidBloomRing(
         )
     }
 
-    // Layer 5: Crisp white-hot liquid rim framing the lyrics cleanly
     drawPath(
         path = fluidCoreRim,
         brush = Brush.sweepGradient(
@@ -446,7 +616,8 @@ private fun DrawScope.drawSpectrumBars(
 private fun DrawScope.drawDualMirrorWave(
     spectrum: ProcessedSpectrum,
     config: VisualizerConfig,
-    theme: VisualizerTheme
+    theme: VisualizerTheme,
+    cache: VisualizerRenderCache
 ) {
     val bands = spectrum.bands
     val count = bands.size.coerceAtLeast(16)
@@ -454,7 +625,8 @@ private fun DrawScope.drawDualMirrorWave(
     val maxAmp = size.height * 0.32f
     val stepX = size.width / (count - 1).coerceAtLeast(1)
 
-    val topPath = Path().apply {
+    val topPath = cache.pathA.apply {
+        rewind()
         moveTo(0f, midY)
         for (i in 0 until count) {
             val x = i * stepX
@@ -470,7 +642,8 @@ private fun DrawScope.drawDualMirrorWave(
         close()
     }
 
-    val bottomPath = Path().apply {
+    val bottomPath = cache.pathB.apply {
+        rewind()
         moveTo(0f, midY)
         for (i in 0 until count) {
             val x = i * stepX
@@ -501,7 +674,8 @@ private fun DrawScope.drawFluidEdgeBloom(
     spectrum: ProcessedSpectrum,
     config: VisualizerConfig,
     theme: VisualizerTheme,
-    timeSec: Float
+    timeSec: Float,
+    cache: VisualizerRenderCache
 ) {
     val w = size.width
     val h = size.height
@@ -534,7 +708,7 @@ private fun DrawScope.drawFluidEdgeBloom(
     val bloomDepth = (baseThickness + waveReach * 1.25f + 20f * density * glowScale)
         .coerceAtMost(minDim * 0.30f)
 
-    val palette = com.lyricpulse.shared.ui.theme.VisualizerThemes.resolveEdgePalette(
+    val palette = VisualizerThemes.resolveEdgePalette(
         theme = theme,
         colorMode = ec.colorMode,
         customColorArgb = ec.customColorArgb,
@@ -547,7 +721,7 @@ private fun DrawScope.drawFluidEdgeBloom(
     )
 
     fun edgeOffsetAt(t: Float, phaseShift: Float, useCos: Boolean): Float {
-        val quantT = if (ec.style == com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION) {
+        val quantT = if (ec.style == EdgeVisualizerStyle.PIXEL_DISTORTION) {
             val cols = (36 - (pixelGranularity * 20f).toInt()).coerceIn(14, 36)
             ((t * cols).toInt().toFloat() / cols).coerceIn(0f, 1f)
         } else {
@@ -561,7 +735,7 @@ private fun DrawScope.drawFluidEdgeBloom(
         }
 
         val waveShape = when (ec.style) {
-            com.lyricpulse.shared.model.EdgeVisualizerStyle.FLUID_CURTAIN -> {
+            EdgeVisualizerStyle.FLUID_CURTAIN -> {
                 val osc = if (useCos) {
                     0.5f + 0.5f * cos(quantT * 9.5f + timeSec * 2.8f + phaseShift)
                 } else {
@@ -570,11 +744,11 @@ private fun DrawScope.drawFluidEdgeBloom(
                 val secondary = 0.5f + 0.5f * sin(quantT * 17f - timeSec * 2.0f + phaseShift * 1.7f)
                 osc * 0.65f + secondary * 0.35f
             }
-            com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION -> {
+            EdgeVisualizerStyle.PIXEL_DISTORTION -> {
                 val pulseOsc = 0.55f + 0.45f * sin(quantT * 14f + timeSec * 4.2f + phaseShift)
                 (0.45f + mag * 0.75f) * pulseOsc
             }
-            com.lyricpulse.shared.model.EdgeVisualizerStyle.PLASMA_SPIKES -> {
+            EdgeVisualizerStyle.PLASMA_SPIKES -> {
                 val spike = abs(sin(quantT * 22f + timeSec * 5.2f + phaseShift)).pow(1.4f)
                 val surge = 0.5f + 0.5f * cos(quantT * 11f - timeSec * 3.4f + phaseShift)
                 spike * 0.70f + surge * 0.30f
@@ -584,13 +758,20 @@ private fun DrawScope.drawFluidEdgeBloom(
         return (baseThickness + taper * waveShape * bandFactor * waveReach).coerceAtMost(minDim * 0.32f)
     }
 
-    val steps = if (ec.style == com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION) 36 else 44
-    val topWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 0f, false) }
-    val rightWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 1.4f, true) }
-    val bottomWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 2.8f, false) }
-    val leftWave = FloatArray(steps + 1) { i -> edgeOffsetAt(i.toFloat() / steps, 4.1f, true) }
+    val steps = if (ec.style == EdgeVisualizerStyle.PIXEL_DISTORTION) 36 else 44
+    cache.ensureWaveCapacity(steps + 1)
+    val topWave = cache.topWave
+    val rightWave = cache.rightWave
+    val bottomWave = cache.bottomWave
+    val leftWave = cache.leftWave
+    for (i in 0..steps) {
+        val t = i.toFloat() / steps
+        topWave[i] = edgeOffsetAt(t, 0f, false)
+        rightWave[i] = edgeOffsetAt(t, 1.4f, true)
+        bottomWave[i] = edgeOffsetAt(t, 2.8f, false)
+        leftWave[i] = edgeOffsetAt(t, 4.1f, true)
+    }
 
-    // 1. Soft inward-fading bloom curtains anchored flush on all 4 physical borders
     val bloomAlpha = (0.28f + intensityDrive * 0.24f).coerceIn(0.22f, 0.64f)
     val bloomColor = palette.first()
     val bloomMid = palette[palette.size / 2]
@@ -632,9 +813,8 @@ private fun DrawScope.drawFluidEdgeBloom(
         size = Size(bloomDepth, h)
     )
 
-    // 2. Four explicit filled polygons flush along y=0, x=w, y=h, x=0
     val fillAlpha = (0.72f + intensityDrive * 0.16f).coerceIn(0.65f, 0.94f)
-    if (ec.style == com.lyricpulse.shared.model.EdgeVisualizerStyle.PIXEL_DISTORTION) {
+    if (ec.style == EdgeVisualizerStyle.PIXEL_DISTORTION) {
         val segW = w / steps
         val segH = h / steps
         val gap = (1.5f + pixelGranularity * 2.5f) * density
@@ -642,33 +822,35 @@ private fun DrawScope.drawFluidEdgeBloom(
             val t = i.toFloat() / steps
             val c = palette[(t * (palette.size - 1)).toInt().coerceIn(0, palette.lastIndex)]
             val cellColor = c.copy(alpha = fillAlpha)
-            // Top & bottom quantized pixel bars
             drawRect(cellColor, topLeft = Offset(i * segW + gap * 0.5f, 0f), size = Size((segW - gap).coerceAtLeast(2f), topWave[i]))
             drawRect(cellColor, topLeft = Offset(i * segW + gap * 0.5f, h - bottomWave[i]), size = Size((segW - gap).coerceAtLeast(2f), bottomWave[i]))
-            // Left & right quantized pixel bars
             drawRect(cellColor, topLeft = Offset(0f, i * segH + gap * 0.5f), size = Size(leftWave[i], (segH - gap).coerceAtLeast(2f)))
             drawRect(cellColor, topLeft = Offset(w - rightWave[i], i * segH + gap * 0.5f), size = Size(rightWave[i], (segH - gap).coerceAtLeast(2f)))
         }
     } else {
-        val topPoly = Path().apply {
+        val topPoly = cache.pathA.apply {
+            rewind()
             moveTo(0f, 0f)
             lineTo(w, 0f)
             for (i in steps downTo 0) lineTo((i.toFloat() / steps) * w, topWave[i])
             close()
         }
-        val rightPoly = Path().apply {
+        val rightPoly = cache.pathB.apply {
+            rewind()
             moveTo(w, 0f)
             lineTo(w, h)
             for (i in steps downTo 0) lineTo(w - rightWave[i], (i.toFloat() / steps) * h)
             close()
         }
-        val bottomPoly = Path().apply {
+        val bottomPoly = cache.pathC.apply {
+            rewind()
             moveTo(w, h)
             lineTo(0f, h)
             for (i in 0..steps) lineTo((i.toFloat() / steps) * w, h - bottomWave[i])
             close()
         }
-        val leftPoly = Path().apply {
+        val leftPoly = cache.pathD.apply {
+            rewind()
             moveTo(0f, h)
             lineTo(0f, 0f)
             for (i in 0..steps) lineTo(leftWave[i], (i.toFloat() / steps) * h)
@@ -680,8 +862,8 @@ private fun DrawScope.drawFluidEdgeBloom(
         drawPath(leftPoly, brush = sweepBrush, alpha = fillAlpha)
     }
 
-    // 3. Continuous inner wave crest glow + white rim
-    val crestPath = Path().apply {
+    val crestPath = cache.pathE.apply {
+        rewind()
         for (i in 0..steps) {
             val x = (i.toFloat() / steps) * w
             val y = topWave[i]
@@ -705,7 +887,6 @@ private fun DrawScope.drawFluidEdgeBloom(
         style = Stroke(width = 2.0f * density, join = StrokeJoin.Round)
     )
 
-    // 4. Pixel distortion jets & chromatic aberration shards pulled toward the screen center
     if (centerDistortion > 0.02f) {
         val blockBaseSize = (3.0f + pixelGranularity * 6.5f) * density
         val maxPullDist = minDim * (0.045f + intensityDrive * 0.095f) * centerDistortion
@@ -717,14 +898,13 @@ private fun DrawScope.drawFluidEdgeBloom(
             if (localEnergy < 0.14f) return
 
             val toCenter = center - edgePoint
-            val dist = kotlin.math.hypot(toCenter.x, toCenter.y).coerceAtLeast(1f)
+            val dist = hypot(toCenter.x, toCenter.y).coerceAtLeast(1f)
             val ux = toCenter.x / dist
             val uy = toCenter.y / dist
 
             val color = palette[(bandIdx * palette.size / count).coerceIn(0, palette.lastIndex)]
             val streakLen = (maxPullDist * localEnergy).coerceAtMost(dist * 0.42f)
 
-            // Chromatic RGB split ghost pixels pulled radially inward toward screen center
             val rgbShift = (2.5f + centerDistortion * 4.5f) * density
             val shards = 3
             for (s in 1..shards) {
@@ -736,7 +916,6 @@ private fun DrawScope.drawFluidEdgeBloom(
                 val sz = (blockBaseSize * (1.15f - frac * 0.48f)).coerceAtLeast(2f)
                 val alpha = ((1f - frac * 0.58f) * (0.28f + localEnergy * 0.38f)).coerceIn(0.08f, 0.78f)
 
-                // Chromatic cyan/red pixel aberration shift along radial vector
                 if (s <= 2 && centerDistortion > 0.35f) {
                     drawRect(
                         color = Color(0xFFFF2A6D).copy(alpha = alpha * 0.55f),

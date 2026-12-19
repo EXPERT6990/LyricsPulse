@@ -11,6 +11,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 object Radix2Fft {
+    private const val FFT_SIZE = 1024
+    private val hannWindow1024 = FloatArray(FFT_SIZE) { i ->
+        0.5f * (1f - cos((2.0 * PI * i) / (FFT_SIZE - 1)).toFloat())
+    }
 
     /**
      * Converts 16-bit mono PCM samples into log-spaced normalized spectrum bands.
@@ -22,7 +26,7 @@ object Radix2Fft {
         sampleRate: Int = 44100,
         captureMode: AudioCaptureMode = AudioCaptureMode.INTERNAL_PLAYBACK
     ): SpectrumFrame {
-        val n = 1024
+        val n = FFT_SIZE
         val count = sampleCount.coerceAtMost(n)
         if (count <= 0) {
             return SpectrumFrame(bands = FloatArray(bandCount), captureMode = captureMode)
@@ -30,10 +34,16 @@ object Radix2Fft {
 
         val real = FloatArray(n)
         val imag = FloatArray(n)
-        for (i in 0 until count) {
-            // Hann window reduces spectral leakage
-            val window = 0.5f * (1f - cos((2.0 * PI * i) / (count - 1).coerceAtLeast(1)).toFloat())
-            real[i] = (samples[i] / 32768f) * window
+        if (count == n) {
+            for (i in 0 until n) {
+                real[i] = (samples[i] / 32768f) * hannWindow1024[i]
+            }
+        } else {
+            val denom = (count - 1).coerceAtLeast(1)
+            for (i in 0 until count) {
+                val window = 0.5f * (1f - cos((2.0 * PI * i) / denom).toFloat())
+                real[i] = (samples[i] / 32768f) * window
+            }
         }
 
         fftInPlace(real, imag)
@@ -43,21 +53,23 @@ object Radix2Fft {
         val minFreq = 35f
         val maxFreq = 16_000f.coerceAtMost(nyquist)
         val logMin = ln(minFreq)
-        val logMax = ln(maxFreq)
+        val logSpan = ln(maxFreq) - logMin
+        val normScale = 1f / (n / 4f)
+        val ln13 = ln(13f)
 
         val bands = FloatArray(bandCount) { b ->
-            val fLow = kotlin.math.exp(logMin + (logMax - logMin) * (b.toFloat() / bandCount))
-            val fHigh = kotlin.math.exp(logMin + (logMax - logMin) * ((b + 1).toFloat() / bandCount))
+            val fLow = kotlin.math.exp(logMin + logSpan * (b.toFloat() / bandCount))
+            val fHigh = kotlin.math.exp(logMin + logSpan * ((b + 1).toFloat() / bandCount))
             val binStart = ((fLow / nyquist) * halfN).toInt().coerceIn(1, halfN - 1)
             val binEnd = ((fHigh / nyquist) * halfN).toInt().coerceIn(binStart, halfN - 1)
 
             var maxMag = 0f
             for (bin in binStart..binEnd) {
-                val mag = hypot(real[bin], imag[bin]) / (n / 4f)
+                val mag = hypot(real[bin], imag[bin]) * normScale
                 if (mag > maxMag) maxMag = mag
             }
             // Gentle logarithmic compression so quiet & loud frequencies both visualize smoothly
-            (ln(1f + maxMag * 12f) / ln(13f)).pow(0.85f).coerceIn(0f, 1f)
+            (ln(1f + maxMag * 12f) / ln13).pow(0.85f).coerceIn(0f, 1f)
         }
 
         return buildFrameFromBands(bands, captureMode)
@@ -82,6 +94,7 @@ object Radix2Fft {
             magnitudes[k] = (sqrt(re * re + im * im) / 128f).coerceIn(0f, 1.5f)
         }
 
+        val ln10 = ln(10f)
         val bands = FloatArray(bandCount) { idx ->
             val t0 = (idx.toFloat() / bandCount).pow(1.6f)
             val t1 = ((idx + 1).toFloat() / bandCount).pow(1.6f)
@@ -91,7 +104,7 @@ object Radix2Fft {
             for (b in b0..b1) {
                 if (magnitudes[b] > peak) peak = magnitudes[b]
             }
-            (ln(1f + peak * 9f) / ln(10f)).coerceIn(0f, 1f)
+            (ln(1f + peak * 9f) / ln10).coerceIn(0f, 1f)
         }
         return buildFrameFromBands(bands, AudioCaptureMode.GLOBAL_VISUALIZER)
     }
@@ -100,9 +113,21 @@ object Radix2Fft {
         val len = bands.size.coerceAtLeast(1)
         val bassEnd = (len / 6).coerceAtLeast(1)
         val midEnd = (len / 2).coerceAtLeast(bassEnd + 1).coerceAtMost(len)
-        val bass = bands.slice(0 until bassEnd).average().toFloat()
-        val mid = bands.slice(bassEnd until midEnd).average().toFloat()
-        val treble = bands.slice(midEnd until len).ifEmpty { listOf(0f) }.average().toFloat()
+        var bassSum = 0f
+        var midSum = 0f
+        var trebleSum = 0f
+        for (i in 0 until len) {
+            val v = bands[i]
+            when {
+                i < bassEnd -> bassSum += v
+                i < midEnd -> midSum += v
+                else -> trebleSum += v
+            }
+        }
+        val bass = bassSum / bassEnd.coerceAtLeast(1)
+        val mid = midSum / (midEnd - bassEnd).coerceAtLeast(1)
+        val trebleCount = (len - midEnd)
+        val treble = if (trebleCount > 0) trebleSum / trebleCount else 0f
         return SpectrumFrame(
             bands = bands,
             bassEnergy = bass,

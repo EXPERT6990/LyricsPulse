@@ -45,6 +45,12 @@ data class ProcessedSpectrum(
 class VisualizerDspProcessor {
     private var smoothedBands: FloatArray = FloatArray(64)
     private var peakCaps: FloatArray = FloatArray(64)
+    private var resampleScratch: FloatArray = FloatArray(64)
+    private var outBandsA: FloatArray = FloatArray(64)
+    private var outBandsB: FloatArray = FloatArray(64)
+    private var outPeaksA: FloatArray = FloatArray(64)
+    private var outPeaksB: FloatArray = FloatArray(64)
+    private var flipBuffer: Boolean = false
     private var smoothedBeat: Float = 0f
     private var smoothedIntensity: Float = 0f
 
@@ -53,14 +59,31 @@ class VisualizerDspProcessor {
         if (smoothedBands.size != targetCount) {
             smoothedBands = FloatArray(targetCount)
             peakCaps = FloatArray(targetCount)
+            resampleScratch = FloatArray(targetCount)
+            outBandsA = FloatArray(targetCount)
+            outBandsB = FloatArray(targetCount)
+            outPeaksA = FloatArray(targetCount)
+            outPeaksB = FloatArray(targetCount)
         }
 
-        val resampled = resampleBands(frame.bands, targetCount)
+        val resampled = resampleBandsZeroAlloc(frame.bands, targetCount)
         val alpha = (1f - config.smoothing.coerceIn(0f, 0.94f)).coerceIn(0.06f, 1f)
         val strength = config.strength.coerceIn(0.2f, 3.0f)
         val bassBoost = config.bassReactivity.coerceIn(0.5f, 2.5f)
 
+        val bassEnd = (targetCount / 6).coerceAtLeast(1)
+        val midEnd = (bassEnd + (targetCount / 3).coerceAtLeast(1)).coerceAtMost(targetCount)
+        val trebleStart = (targetCount - (targetCount / 4).coerceAtLeast(1)).coerceIn(0, targetCount - 1)
+
         var sumSquares = 0f
+        var bassSum = 0f
+        var midSum = 0f
+        var trebleSum = 0f
+
+        val outBands = if (flipBuffer) outBandsA else outBandsB
+        val outPeaks = if (flipBuffer) outPeaksA else outPeaksB
+        flipBuffer = !flipBuffer
+
         for (i in 0 until targetCount) {
             val normPos = i.toFloat() / targetCount.coerceAtLeast(1)
             val freqWeight = if (normPos < 0.25f) {
@@ -79,32 +102,39 @@ class VisualizerDspProcessor {
             }
             val clamped = nextVal.coerceIn(0f, 1f)
             smoothedBands[i] = clamped
+            outBands[i] = clamped
             sumSquares += clamped * clamped
 
-            peakCaps[i] = if (clamped >= peakCaps[i]) {
+            val peak = if (clamped >= peakCaps[i]) {
                 clamped
             } else {
                 (peakCaps[i] - 0.014f).coerceAtLeast(clamped)
             }
+            peakCaps[i] = peak
+            outPeaks[i] = peak
+
+            if (i < bassEnd) bassSum += clamped
+            if (i in bassEnd until midEnd) midSum += clamped
+            if (i >= trebleStart) trebleSum += clamped
         }
 
-        val bassSlice = (targetCount / 6).coerceAtLeast(1)
-        val midSlice = (targetCount / 3).coerceAtLeast(1)
-        val bassAvg = smoothedBands.take(bassSlice).average().toFloat()
-        val midAvg = smoothedBands.drop(bassSlice).take(midSlice).average().toFloat()
-        val trebleAvg = smoothedBands.takeLast((targetCount / 4).coerceAtLeast(1)).average().toFloat()
+        val bassAvg = bassSum / bassEnd.coerceAtLeast(1)
+        val midCount = (midEnd - bassEnd).coerceAtLeast(1)
+        val midAvg = midSum / midCount
+        val trebleCount = (targetCount - trebleStart).coerceAtLeast(1)
+        val trebleAvg = trebleSum / trebleCount
         val rmsEnergy = sqrt(sumSquares / targetCount.coerceAtLeast(1))
 
         val rawBeat = ((bassAvg * bassBoost) + frame.beatPulse * 0.35f).coerceIn(0f, 1f)
-        smoothedBeat = smoothedBeat + (rawBeat - smoothedBeat) * 0.36f
+        smoothedBeat += (rawBeat - smoothedBeat) * 0.36f
 
         val rawIntensity = (rmsEnergy * 0.50f + bassAvg * 0.35f + frame.beatPulse * 0.30f).coerceIn(0f, 1f)
         val intensityAlpha = if (rawIntensity > smoothedIntensity) 0.44f else 0.20f
         smoothedIntensity = (smoothedIntensity + (rawIntensity - smoothedIntensity) * intensityAlpha).coerceIn(0f, 1f)
 
         return ProcessedSpectrum(
-            bands = smoothedBands.copyOf(),
-            peaks = peakCaps.copyOf(),
+            bands = outBands,
+            peaks = outPeaks,
             bassEnergy = bassAvg,
             midEnergy = midAvg,
             trebleEnergy = trebleAvg,
@@ -112,6 +142,23 @@ class VisualizerDspProcessor {
             overallIntensity = smoothedIntensity,
             captureMode = frame.captureMode
         )
+    }
+
+    private fun resampleBandsZeroAlloc(source: FloatArray, targetCount: Int): FloatArray {
+        if (source.isEmpty()) {
+            resampleScratch.fill(0f, 0, targetCount)
+            return resampleScratch
+        }
+        if (source.size == targetCount) return source
+        val lastIdx = source.lastIndex
+        for (idx in 0 until targetCount) {
+            val srcPos = (idx.toFloat() / targetCount) * source.size
+            val lowIdx = srcPos.toInt().coerceIn(0, lastIdx)
+            val highIdx = (lowIdx + 1).coerceIn(0, lastIdx)
+            val frac = srcPos - lowIdx
+            resampleScratch[idx] = source[lowIdx] * (1f - frac) + source[highIdx] * frac
+        }
+        return resampleScratch
     }
 
     internal fun resampleBands(source: FloatArray, targetCount: Int): FloatArray {

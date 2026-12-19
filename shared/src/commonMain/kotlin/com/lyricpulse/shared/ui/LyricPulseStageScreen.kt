@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -61,9 +63,12 @@ import com.lyricpulse.shared.ui.background.StageBackgroundLayer
 import com.lyricpulse.shared.ui.components.StageIcons
 import com.lyricpulse.shared.ui.lyrics.LyricStageView
 import com.lyricpulse.shared.ui.settings.StageSettingsOverlay
+import com.lyricpulse.shared.model.VisualizerStyle
 import com.lyricpulse.shared.ui.theme.VisualizerThemes
+import com.lyricpulse.shared.visualizer.FluidSimulationSolver
 import com.lyricpulse.shared.visualizer.VisualizerCanvas
 import com.lyricpulse.shared.visualizer.VisualizerDspProcessor
+import kotlin.math.hypot
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -82,6 +87,7 @@ fun LyricPulseStageScreen(
     val scope = rememberCoroutineScope()
     val clockEngine = remember { SyncClockEngine() }
     val dspProcessor = remember { VisualizerDspProcessor() }
+    val fluidSolver = remember { FluidSimulationSolver() }
 
     val initialPersistedState = remember(preferencesStore) {
         preferencesStore?.loadStateSync() ?: PersistedStageState()
@@ -97,6 +103,7 @@ fun LyricPulseStageScreen(
     var settingsOpen by remember { mutableStateOf(false) }
     var repositioningVisualizer by remember { mutableStateOf(false) }
     var lastInteractionPulse by remember { mutableLongStateOf(1L) }
+    var fluidInteractionTick by remember { mutableLongStateOf(0L) }
     var borderOverlayEnabled by remember(preferencesStore) { mutableStateOf(initialPersistedState.borderOverlayEnabled) }
     var customAodEnabled by remember(preferencesStore) {
         mutableStateOf(initialPersistedState.customAodEnabled || platformBridge.isCustomAodEnabled())
@@ -273,12 +280,16 @@ fun LyricPulseStageScreen(
         statusMessage = null
     }
 
+    val fluidTouchEnabled = effectivePreferences.visualizerConfig.style == VisualizerStyle.FLUID_SIMULATION &&
+        effectivePreferences.visualizerConfig.fluidConfig.interactiveTouch &&
+        !settingsOpen
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .then(
-                if (repositioningVisualizer) {
-                    Modifier.pointerInput(Unit) {
+                when {
+                    repositioningVisualizer -> Modifier.pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
@@ -292,8 +303,49 @@ fun LyricPulseStageScreen(
                             )
                         }
                     }
-                } else {
-                    Modifier.clickable(
+                    fluidTouchEnabled -> Modifier.pointerInput(theme.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var prevPos = down.position
+                            var totalTravel = 0f
+                            val palette = theme.accentGradientColors
+                            var strokeStep = 0
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (totalTravel < 18f) {
+                                        revealControls()
+                                    }
+                                    break
+                                }
+                                val currPos = change.position
+                                val dx = currPos.x - prevPos.x
+                                val dy = currPos.y - prevPos.y
+                                val dist = hypot(dx, dy)
+                                totalTravel += dist
+                                if (dist > 1.5f) {
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                    val col = palette[strokeStep % palette.size]
+                                    strokeStep++
+                                    fluidSolver.splat(
+                                        normX = (currPos.x / w).coerceIn(0.02f, 0.98f),
+                                        normY = (currPos.y / h).coerceIn(0.02f, 0.98f),
+                                        velX = (dx / w) * 62f,
+                                        velY = (dy / h) * 62f,
+                                        r = col.red * 0.65f,
+                                        g = col.green * 0.65f,
+                                        b = col.blue * 0.65f,
+                                        radiusCells = 2.9f
+                                    )
+                                    fluidInteractionTick++
+                                }
+                                prevPos = currPos
+                            }
+                        }
+                    }
+                    else -> Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = { revealControls() }
@@ -308,6 +360,7 @@ fun LyricPulseStageScreen(
             artworkUrl = currentTrack?.artworkUrl,
             timeSec = timeSec,
             bassEnergy = processedSpectrum.bassEnergy,
+            overallIntensity = processedSpectrum.overallIntensity,
             isAodMode = isAodMode
         )
 
@@ -322,7 +375,11 @@ fun LyricPulseStageScreen(
                     spectrum = processedSpectrum,
                     config = effectivePreferences.visualizerConfig,
                     theme = theme,
-                    timeSec = timeSec
+                    timeSec = timeSec,
+                    fluidSolver = fluidSolver,
+                    isPlaying = activePlayback.isPlaying,
+                    isAodMode = isAodMode,
+                    interactionTick = fluidInteractionTick
                 )
             }
 

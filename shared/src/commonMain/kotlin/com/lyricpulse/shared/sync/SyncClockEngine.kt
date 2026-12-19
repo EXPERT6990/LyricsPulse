@@ -158,15 +158,26 @@ class SyncClockEngine(
         }
         val tSec = snapshot.effectivePositionMs / 1000.0
         val vocalActivity = if (snapshot.activeLine != null) 0.82f else 0.25f
+        val bassEnd = (bandCount / 6).coerceAtLeast(1)
+        val midEnd = (bassEnd + (bandCount / 3).coerceAtLeast(1)).coerceAtMost(bandCount)
+        val trebleStart = (bandCount - (bandCount / 4).coerceAtLeast(1)).coerceIn(0, bandCount - 1)
+
+        var bassSum = 0f
+        var midSum = 0f
+        var trebleSum = 0f
         val bands = FloatArray(bandCount) { idx ->
             val norm = idx.toFloat() / bandCount.coerceAtLeast(1)
             val wave1 = abs(sin((tSec * 4.2) + norm * PI * 3.0)).toFloat()
             val wave2 = abs(sin((tSec * 8.7) - norm * PI * 5.0)).toFloat()
-            ((0.55f * wave1 + 0.45f * wave2) * vocalActivity).coerceIn(0.05f, 1.0f)
+            val value = ((0.55f * wave1 + 0.45f * wave2) * vocalActivity).coerceIn(0.05f, 1.0f)
+            if (idx < bassEnd) bassSum += value
+            if (idx in bassEnd until midEnd) midSum += value
+            if (idx >= trebleStart) trebleSum += value
+            value
         }
-        val bass = bands.take((bandCount / 6).coerceAtLeast(1)).average().toFloat()
-        val mid = bands.drop(bandCount / 6).take((bandCount / 3).coerceAtLeast(1)).average().toFloat()
-        val treble = bands.takeLast((bandCount / 4).coerceAtLeast(1)).average().toFloat()
+        val bass = bassSum / bassEnd.coerceAtLeast(1)
+        val mid = midSum / (midEnd - bassEnd).coerceAtLeast(1)
+        val treble = trebleSum / (bandCount - trebleStart).coerceAtLeast(1)
         return SpectrumFrame(
             bands = bands,
             bassEnergy = bass,
